@@ -9,7 +9,7 @@ from convest.config import WORKSPACE
 from convest.sources.robot_rosbag2 import modalities
 
 
-def make_conversion_bag(root,robot='wuji',frames=12):
+def make_conversion_bag(root,robot='wuji',frames=12,conversion_config=None):
     root=Path(root);root.mkdir(parents=True)
     contract=yaml.safe_load((WORKSPACE/'schemas'/('gello_contract.yaml' if robot=='wuji' else 'sharpa_contract.yaml')).read_text())
     store=get_typestore(Stores.ROS2_HUMBLE)
@@ -17,10 +17,10 @@ def make_conversion_bag(root,robot='wuji',frames=12):
         store.register(get_types_from_msg((WORKSPACE/f'schemas/{name}.msg').read_text(),f'teleop_interfaces/msg/{name}'))
     Time=store.types['builtin_interfaces/msg/Time'];Header=store.types['std_msgs/msg/Header']
     Joint=store.types['sensor_msgs/msg/JointState'];Image=store.types['sensor_msgs/msg/Image']
-    specs={v['topic']:v['type'] for k,v in contract['topics'].items() if k not in ('cam0_depth_info',) and 'camera_info' not in v['topic']}
+    specs={v['topic']:v['type'] for k,v in contract['topics'].items() if k not in ('cam0_depth_info','cam0_depth') and 'camera_info' not in v['topic']}
     # The contract includes no tactile topics: extras are mandatory at the new target boundary.
     specs.update({v['topic']:('geometry_msgs/msg/WrenchStamped' if v['kind']=='wrench' else 'sensor_msgs/msg/Image')
-                  for v in modalities(robot).values()})
+                  for v in modalities(robot,conversion_config).values()})
     db=sqlite3.connect(root/'data.db3')
     db.executescript('CREATE TABLE topics(id INTEGER PRIMARY KEY,name TEXT,type TEXT,serialization_format TEXT,offered_qos_profiles TEXT); CREATE TABLE messages(id INTEGER PRIMARY KEY,topic_id INTEGER,timestamp INTEGER,data BLOB); CREATE INDEX timestamp_idx ON messages(timestamp);')
     start=1_000_000_000;names=contract['source_joint_names'];counts={}

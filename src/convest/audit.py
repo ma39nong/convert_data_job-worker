@@ -20,7 +20,7 @@ def runs(mask):
 
 
 def audit_recording(bag, contract, config, item):
-    streams = read_streams(bag, contract)
+    streams = read_streams(bag, contract,config)
     start, end = item['source_start_ns'], item['source_end_ns']
     # Enumerate grid times rather than using the conversion's vectorized grid builder.
     timeline = []
@@ -32,7 +32,10 @@ def audit_recording(bag, contract, config, item):
     indices = {k: np.array([int(np.searchsorted(s.times, t, side='right'))-1 for t in timeline])
                for k, s in streams.items()}
     limit = int(config['max_staleness_ms'] * 1e6)
+    for k,s in streams.items():
+        if getattr(s,'not_collected',False):indices[k][:]=-1
     def fresh(key, i):
+        if getattr(streams[key],'not_collected',False):return True
         j = indices[key][i]
         if j < 0:return False
         age=int(timeline[i]-streams[key].times[j])
@@ -94,7 +97,7 @@ def audit_recording(bag, contract, config, item):
             camera_good[k][a:b] = True
         rgb_accepted.append({'bounds':[a,b], 'cameras':cameras})
     valid = low_valid & np.logical_and.reduce(list(camera_good.values()))
-    extras = {k: np.array([fresh(k,i) for i in range(n)]) for k in modalities(config['robot'])}
+    extras = {k: np.array([fresh(k,i) for i in range(n)]) for k in modalities(config['robot'],config)}
     depth = 'observation.depths.cam0'
     other_valid = valid.copy()
     for k,g in extras.items():
@@ -102,7 +105,7 @@ def audit_recording(bag, contract, config, item):
             other_valid &= g
     depth_accepted = []
     boundaries = bag.compact_time_map.compact_boundaries if bag.compact_time_map else ()
-    for a,b in runs(~extras[depth]):
+    for a,b in runs(~extras[depth]) if depth in extras else ():
         if a == 0 or b == n or b-a > config['camera_short_gap_max_frames']:
             continue
         near = [c for c in boundaries if timeline[a-1] <= c <= timeline[b]]

@@ -28,7 +28,7 @@
               <span class="step">01</span>
               <h2>本机读取</h2>
             </div>
-            <span class="tag">原包 A/B/C/D · 转换 A/B</span>
+            <span class="tag"><span id="category-badge">原包 A/B/C/D · 转换 A/B</span></span>
           </div>
           <div id="task-list" class="task-list"></div>
           <div class="task-editor">
@@ -79,7 +79,7 @@
               </div></label
             >
             <p class="hint">
-              选择场景目录：A/B 备份并转换，C/D 仅上传原文件，不做内容/质量校验。也可单独选择 A/B。
+              <span id="source-policy-hint">选择场景目录或 A/B/C/D 单个类别目录，按各类别处理设置执行。</span>
             </p>
             <details class="destination-preview" open>
               <summary aria-label="本地读取目录预览">
@@ -135,7 +135,7 @@
                 </div></label
               >
               <p class="hint">
-                按 A/B/C/D 保存原包。C/D 不清洗、不转换；确认上传完整后按开关释放本机原包。A/B 先确保转换安全入批。
+                确认上传完整后按类别设置释放本机原包；启用转换的类别须先确保转换安全入批。
               </p>
               <details class="destination-preview" open>
                 <summary aria-label="原始 MCAP / ROSbag目录预览">
@@ -160,12 +160,8 @@
                 </div></label
               >
               <p class="hint">
-                本机清洗、转换并校验，A+B 合计达到设置条数后封包上传，也可点击“立即上传”。
+                <span id="conversion-batch-hint">A+B 合计达到设置条数后封包上传，也可点击“立即上传”。</span>
               </p>
-              <label>累计上传条数（A+B 合计）
-                <input id="batch_group_size" data-task="batch_group_size" type="number" min="1" max="1000000" step="1" />
-              </label>
-              <p class="hint">默认 100 条。修改后保存设置，再开始任务。</p>
               <details class="destination-preview" open>
                 <summary aria-label="完整 LeRobot目录预览">
                   完整目录<span class="preview-arrow" aria-hidden="true"
@@ -174,10 +170,11 @@
                 </summary>
                 <div id="data-preview" class="preview-content"></div>
               </details>
-              <label class="checkbox release-option"
-                ><input type="checkbox" data-task="delete_raw" />202
-                备份校验后释放本机原始文件</label
-              >
+              <div id="batch-size-settings"><label><span id="batch-count-label">累计上传条数（A+B 合计）</span>
+                <input id="batch_group_size" data-task="batch_group_size" type="number" min="1" max="1000000" step="1" />
+              </label>
+              <p class="hint">默认 100 条。修改后保存设置，再开始任务。</p></div>
+
             </div>
           </div>
           <details class="server-settings">
@@ -199,6 +196,33 @@
             <button data-check="data_server">测试连接</button
             ><span id="data-result" class="connection-result"></span>
           </details>
+          <section class="server-settings" id="category-settings">
+            <button type="button" class="settings-toggle" data-panel-toggle="category-settings-body" aria-controls="category-settings-body" aria-expanded="false"><span class="settings-chevron" aria-hidden="true">▸</span>各类别处理设置</button>
+            <div id="category-settings-body" hidden>
+            <table class="category-settings-table">
+              <thead><tr><th scope="col">类别</th><th scope="col">上传原包</th><th scope="col">转换</th><th scope="col">删除本机原包</th></tr></thead>
+              <tbody><tr><th scope="row">A</th><td><input type="checkbox" data-group="A" data-option="upload" aria-label="A类上传原包" /></td><td><input type="checkbox" data-group="A" data-option="convert" aria-label="A类转换" /></td><td><input type="checkbox" data-group="A" data-option="delete_raw" aria-label="A类删除本机原包" /></td></tr>
+<tr><th scope="row">B</th><td><input type="checkbox" data-group="B" data-option="upload" aria-label="B类上传原包" /></td><td><input type="checkbox" data-group="B" data-option="convert" aria-label="B类转换" /></td><td><input type="checkbox" data-group="B" data-option="delete_raw" aria-label="B类删除本机原包" /></td></tr>
+<tr><th scope="row">C</th><td><input type="checkbox" data-group="C" data-option="upload" aria-label="C类上传原包" /></td><td><input type="checkbox" data-group="C" data-option="convert" aria-label="C类转换" disabled /></td><td><input type="checkbox" data-group="C" data-option="delete_raw" aria-label="C类删除本机原包" /></td></tr>
+<tr><th scope="row">D</th><td><input type="checkbox" data-group="D" data-option="upload" aria-label="D类上传原包" /></td><td><input type="checkbox" data-group="D" data-option="convert" aria-label="D类转换" /></td><td><input type="checkbox" data-group="D" data-option="delete_raw" aria-label="D类删除本机原包" /></td></tr></tbody>
+            </table>
+            <p class="hint">上传：原包备份到202。转换：完整LeRobot到202，normal/speedup到训练服务器。删除：202原包校验后释放；启用转换的类别须先安全入批，失败或待处理时保留。</p>
+            </div>
+          </section>
+          <section class="server-settings advanced-conversion" id="advanced-conversion">
+            <button type="button" class="settings-toggle" data-panel-toggle="advanced-conversion-body" aria-controls="advanced-conversion-body" aria-expanded="false"><span class="settings-chevron" aria-hidden="true">▸</span>高级Lerobot转换设置</button>
+            <div id="advanced-conversion-body" hidden>
+            <div class="conversion-options">
+              <label class="checkbox"><input type="checkbox" data-task="convert_head_depth" checked />转换头部深度</label>
+              <select data-task="head_depth_missing_policy" aria-label="头部深度缺失处理"><option value="error">报错</option><option value="skip">跳过（补零）</option></select>
+              <label class="checkbox"><input type="checkbox" data-task="convert_wrist_depth" checked />转换腕部深度</label>
+              <select data-task="wrist_depth_missing_policy" aria-label="腕部深度缺失处理"><option value="error">报错</option><option value="skip">跳过（补零）</option></select>
+              <label class="checkbox"><input type="checkbox" data-task="convert_hand_tactile" checked />转换双手触觉</label>
+              <select data-task="hand_tactile_missing_policy" aria-label="双手触觉缺失处理"><option value="error">报错</option><option value="skip">跳过（补零）</option></select>
+            </div>
+            <p class="hint">缺失处理：跳过＝补零并标记未采集；报错＝整条不转换、继续下一条。仅对勾选模态生效。</p>
+            </div>
+          </section>
         </article>
         <article class="card destination-card">
           <div class="card-head">
@@ -266,16 +290,9 @@
                 </summary>
                 <div id="train-preview" class="preview-content"></div>
               </details>
-              <p class="hint">封包、202备份和训练两版交付确认后，按下方自动清理设置立即释放本机大文件。</p>
+              <p class="hint">封包、202备份和训练两版交付确认后，自动释放本机大文件。</p>
             </div>
           </div>
-          <details class="server-settings oss-transit" id="oss-transit">
-            <summary>
-              OSS 中转<span class="transit-badge">校验后自动清理</span>
-            </summary>
-            <p class="hint" id="training-delivery-hint"></p>
-            <div id="oss-transit-content" class="transit-paths"></div>
-          </details>
           <details class="server-settings">
             <summary>SSH 连接设置</summary>
             <div class="three-fields">
@@ -296,6 +313,13 @@
             </div>
             <button data-check="training_server">测试连接</button
             ><span id="training-result" class="connection-result"></span>
+          </details>
+          <details class="server-settings oss-transit" id="oss-transit">
+            <summary>
+              OSS 中转<span class="transit-badge">校验后自动清理</span>
+            </summary>
+            <p class="hint" id="training-delivery-hint"></p>
+            <div id="oss-transit-content" class="transit-paths"></div>
           </details>
         </article>
         <section class="card workflow-controls" aria-label="工作流控制">
@@ -397,16 +421,14 @@
       </section>
       <details class="logs" id="cleanup-panel">
         <summary>本机空间清理（包含历史任务）</summary>
-        <p class="hint">A/B：封包、202备份与训练两版交付确认后，立即释放本机完整 LeRobot、normal/speedup 大文件及已完成的转换中间文件。C/D：原包备份到202后即可释放对应旧转换残留，不要求训练两版。保留队列、元数据和凭据；原包删除仍由202区域的开关控制。</p>
-        <label class="checkbox"><input type="checkbox" id="cleanup-enabled" />交付完成后自动释放本机大文件（不等待天数）</label>
-        <button id="cleanup-save">保存清理策略</button>
+        <p class="hint">交付后自动清理已固定启用，无需保存策略。启用转换的类别：封包、202完整LeRobot与训练两版交付确认后，立即释放对应本机成品和已完成的中间文件。历史仅归档的C/D转换残留仍按原备份凭据核验。保留队列、元数据和凭据；原包删除由各类别处理设置控制。</p>
         <button id="cleanup-preview">预览可清理批次</button>
-        <button id="cleanup-apply">按已保存策略清理</button>
+        <button id="cleanup-apply">立即清理已交付批次</button>
         <p class="hint">预览不删除文件；执行时逐批核验。运行任务由上传角色在交付后检查，历史停止版本每分钟巡检。缺凭据、上传失败、文件冲突或仍在使用的数据保留并显示原因；历史版本使用各自原来的服务器和路径。</p>
         <pre id="cleanup-result">尚未检查</pre>
       </details>
       <footer>
-        本机处理 · A+B 按设定条数封包 · 全文件 SHA256 校验 · 断点续传
+        本机处理 · 所选转换类别按设定条数封包 · 全文件 SHA256 校验 · 断点续传
         <span>所有测试和运行记录保存在工程 outputs/gui 下</span>
       </footer>
     </main>

@@ -11,6 +11,7 @@ import sys
 import time
 from convest.config import digest
 from convest.ingest.batches import durable_json
+from convest.group_policies import policy,converts,source_groups
 from convest.ingest.inputs import require_same
 from convest.capture import daily, ledger
 from convest.capture.retention import delete_original
@@ -24,6 +25,7 @@ def read(p): return json.loads(Path(p).read_text())
 
 
 def mirror_capture(spec,queue):
+    if spec['task'].get('source') and not any(policy(spec['task'],g)[k] for g in source_groups(spec['task']) for k in ('upload','convert')):return
     import hashlib
     import shutil
     state=Path(spec['capture']['state_root'])
@@ -53,7 +55,7 @@ def mirror_capture(spec,queue):
 def capture_upload(spec, queue):
     cfg = spec['capture']; task = spec['task']; db = queue.db
     rows = [dict(r) for r in db.execute("SELECT * FROM uploads WHERE state IN ('pending','retry','uploading') AND next_ns<=? ORDER BY updated_ns,id", (time.time_ns(),))]
-    rows = [r for r in rows if json.loads(r['payload']).get('kind')=='raw' or json.loads(r['payload']).get('group') in ('A','B')]
+    rows = [r for r in rows if (json.loads(r['payload']).get('kind')=='raw' and policy(task,json.loads(r['payload'])['group'])['upload']) or (json.loads(r['payload']).get('kind')!='raw' and converts(task,json.loads(r['payload']).get('group')))]
     if not rows:
         mirror_capture(spec,queue)
         return False
@@ -86,7 +88,7 @@ def capture_upload(spec, queue):
                 receipt = verify_backup(spec['data_server'], dest, p['raw_files'], identity)
             ledger.change(queue,p,{'raw_uploaded_ns':receipt['completed_ns'],'raw_receipt':receipt['receipt']},'raw_uploaded')
             ledger.export(cfg,queue)
-            if cfg['delete_raw_after_upload']:
+            if policy(task,p['group'])['delete_raw']:
                 progress(phase='deleting_verified_original')
                 delete_original(cfg,queue,p,row['id'],verify_assets=(lambda:deliver(spec,p['source'],dest,p['mcap_assets'],verify_only=True)) if p.get('mcap_assets') else None)
             with db: db.execute('UPDATE capture_schedule SET raw_streak=raw_streak+1 WHERE id=1')
@@ -130,7 +132,7 @@ def training_upload(spec, db):
             return oss_transfer.transfer(*args, **kwargs, delivery=delivery)
         return transfer(*args, **kwargs)
     row=next((r for r in db.execute("SELECT * FROM tasks WHERE state IN ('local_ready','upload_retry','uploading') AND next_ns<=? ORDER BY updated_ns,id",(time.time_ns(),))
-              if json.loads(r['spec']).get('group') in ('A','B')),None)
+              if converts(task,json.loads(r['spec']).get('group'))),None)
     if not row: return False
     p=json.loads(row['payload']); tid=row['id']; results={}
     latest = {}
@@ -202,12 +204,12 @@ class VideoProgress:
 def prepare_training(cfg, db):
     """Park obsolete C/D work without changing native conversion recipe hashes."""
     for row in db.execute("SELECT * FROM tasks WHERE state IN ('pending','retry','processing','waiting_space','local_ready','upload_retry','uploading')").fetchall():
-        if json.loads(row['spec']).get('group') not in ('C','D'):continue
+        if json.loads(row['spec']).get('group') not in ('C','D') or converts(cfg,json.loads(row['spec']).get('group')):continue
         durable_json(Path(cfg['state_root'])/'cd-transition'/(row['id']+'.json'),
                      {'task':row['id'],'previous_state':row['state'],'reason':'C/D now raw archive only',
                       'changed_ns':time.time_ns()})
         training.update(db,row['id'],state='archive_only',next_ns=0,error=None)
-    return {**cfg,'capture':{**cfg['capture'],'routes':[r for r in cfg['capture']['routes'] if r['group'] in ('A','B')]}}
+    return {**cfg,'capture':{**cfg['capture'],'routes':[r for r in cfg['capture']['routes'] if converts(cfg,r['group'])]}}
 
 
 def role(spec, name):
@@ -249,7 +251,8 @@ def supervise(spec):
             # Initialize ownership and schema before independent roles race to open them.
             with capture_context(spec['capture']) as q:ledger.export(spec['capture'],q)
             with training.context(spec['training']):pass
-            for name in ('capture-process','capture-upload','training-process','training-upload'):
+            roles=('capture-process','capture-upload','training-process','training-upload') if spec['capture']['routes'] else ('capture-upload',)
+            for name in roles:
                 with (root/(name+'.log')).open('a') as log:
                     children[name]=subprocess.Popen([sys.executable,'-u','-m','convest.gui.worker','--spec',str(root/'spec.json'),'--role',name],stdout=log,stderr=subprocess.STDOUT)
             while True:

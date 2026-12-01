@@ -51,7 +51,8 @@ def commit(cfg,queue,route,bag,proof,job,guard,started_ns):
 
 def handoff(cfg,queue,payload):
     ledger.converted(queue,payload)
-    task=enqueue(queue,payload)
+    route=next(r for r in cfg['routes'] if r['id']==payload['route'])
+    task=enqueue(queue,payload) if route.get('upload_raw',True) else None
     ledger.export(cfg,queue)
     return task
 
@@ -172,7 +173,7 @@ def upload_once(cfg,queue):
             if not stored or not stored[0]:
                 ledger.change(queue,payload,{'raw_uploaded_ns':record['completed_ns'],'raw_receipt':str(receipt)},'raw_uploaded')
                 ledger.export(cfg,queue)
-            if cfg['delete_raw_after_upload']:
+            if next(r for r in cfg['routes'] if r['id']==payload['route']).get('delete_raw_after_upload',cfg['delete_raw_after_upload']):
                 progress('deleting_verified_original')
                 delete_original(cfg,queue,payload,row['id'])
             update(state='completed',next_ns=0,error=None)

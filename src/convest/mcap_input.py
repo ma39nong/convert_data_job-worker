@@ -136,6 +136,7 @@ def integrity(path, progress=None):
     from mcap.reader import make_reader
     from mcap.stream_reader import StreamReader
     from mcap.records import Chunk
+    path=Path(path).resolve()
     if any(p.name.endswith(('.partial','.tmp','-wal','-shm')) for p in Path(path).rglob('*')):raise ValueError('MCAP has unfinished temporary files')
     state=lifecycle(path)
     if state.get('failures'):raise ValueError('MCAP capture has recorded failures')
@@ -199,24 +200,82 @@ def mapping(path,contract):
                 if f.is_file():doc=yaml.safe_load(f.read_text()) or {}
     topic_map=doc.get('topic_map',{})
     if not isinstance(topic_map,dict) or not all(isinstance(k,str) and isinstance(v,str) for k,v in topic_map.items()):raise ValueError('Invalid MCAP topic_map')
-    # Camera roles can be taken from explicit devices.yaml declarations.
+    topic_map=dict(topic_map);topic_joint_maps={}
+    # Only explicit device provenance is used; never infer command semantics
+    # from a topic spelling or use measured/dispatch state as an action.
+    from .sources.robot_rosbag2 import modalities
+    robot='sharpa' if 'measured_left_hand' in contract['source_joint_names'] else 'wuji'
+    known={v['topic'] for v in contract['topics'].values()}
+    known.update(v['topic'] for v in modalities(robot,{'convert_head_depth':True,'convert_wrist_depth':True,'convert_hand_tactile':True}).values())
+    known.update('/'+camera+'/color/camera_info' for camera in ('cam0','cam1','cam2'))
+    known.update('/'+camera+'/depth/camera_info' for camera in ('cam0','cam1','cam2'))
     for entry in assets(p):
         if entry['key']!='devices_ref':continue
         devices=yaml.safe_load(Path(entry['source']).read_text()) or {}
         for dev in devices.get('devices',[]):
             for ch in dev.get('channels',[]):
+                topic=ch.get('topic','');source=ch.get('source_topic')
+                if source in known:topic_map.setdefault(topic,source)
                 role=ch.get('role');topic=ch.get('topic','')
                 camera={'head':'cam0','wrist_left':'cam2','wrist_right':'cam1'}.get(role)
                 if camera and topic.endswith('/color/image_h264'):
                     topic_map.setdefault(topic,contract['topics'][camera]['topic'])
-    return {**doc,'topic_map':topic_map}
+                group=ch.get('command_group','')
+                if robot!='sharpa' or group not in ('left_arm','right_arm','left_hand','right_hand'):continue
+                side,part=group.split('_')
+                if ch.get('unit')!='rad' or ch.get('action_basis')!='absolute':
+                    raise ValueError('MCAP command must explicitly use absolute radians: '+topic)
+                recorded=ch.get('joint_names',[])
+                if not recorded or len(recorded)!=len(set(recorded)):raise ValueError('Invalid MCAP command joint names')
+                expected=contract['source_joint_names']['validated_'+group if part=='arm' else 'command_'+group]
+                if part=='arm':
+                    if (ch.get('source_topic')!=contract['topics']['validated_arm_action']['topic'] or
+                            ch.get('command_semantics')!='gateway_validated_target_not_measured_state'):
+                        raise ValueError('MCAP arm action requires post-gateway targets: '+topic)
+                    declared=ch.get('joint_name_mapping',{})
+                    if set(declared)!=set(expected) or set(declared.values())!=set(recorded) or len(recorded)!=len(expected):
+                        raise ValueError('MCAP arm joint mapping does not match contract: '+topic)
+                    renames={v:k for k,v in declared.items()}
+                    target=contract['topics']['validated_arm_action']['topic']
+                else:
+                    if ch.get('command_semantics')!='sdk_submitted_target_not_measured_state':
+                        raise ValueError('MCAP hand action requires SDK-submitted targets: '+topic)
+                    # New names add the side prefix; match named joints, not positions.
+                    renames={n:n.removeprefix(side+'_') for n in recorded}
+                    if set(renames.values())!=set(expected) or len(recorded)!=len(expected):
+                        raise ValueError('MCAP hand joint mapping does not match contract: '+topic)
+                    target=contract['topics'][side+'_hand_action']['topic']
+                topic_map.setdefault(topic,target)
+                if topic_map[topic]==target:topic_joint_maps[topic]=renames
+    return {**doc,'topic_map':topic_map,'topic_joint_maps':topic_joint_maps}
 
 
-def normalize(path, output, contract, schema_dir, progress=None):
+def required_channels(path,contract,cfg=None,conversion_config=None):
+    """Fail before expanding video when a required modality was not recorded."""
+    cfg=mapping(path,contract) if cfg is None else cfg
+    meta,_=metadata(path)
+    present={cfg['topic_map'].get(x['topic_metadata']['name'],x['topic_metadata']['name'])
+             for x in meta['topics_with_message_count'] if x['message_count']>0}
+    from .sources.robot_rosbag2 import modalities
+    robot='sharpa' if 'measured_left_hand' in contract['source_joint_names'] else 'wuji'
+    # CameraInfo snapshots are optional in the existing output contract.
+    required={x['topic'] for k,x in contract['topics'].items() if k not in ('cam0_depth','cam0_depth_info')}
+    from .sources.robot_rosbag2 import missing_policies,policy_key,missing_modality
+    for spec in modalities(robot,conversion_config).values():
+        if spec['topic'] not in present and missing_policies(conversion_config)[policy_key(spec)]=='error':
+            raise missing_modality(spec['topic'],conversion_config,spec)
+    missing=sorted(required-present)
+    if missing:
+        raise ValueError('Missing required MCAP channels / 缺少现有完整输出必需通道（未启用模态不能补零）；原包可归档：'+', '.join(missing))
+
+
+def normalize(path, output, contract, schema_dir, progress=None,conversion_config=None):
     """Create a temporary, owned processing view. Never publish it as original."""
     from mcap.reader import make_reader
     from bag_worker.timestamps import make_typestore
-    p=Path(path);out=Path(output);out.mkdir(parents=True,exist_ok=False)
+    p=Path(path);out=Path(output)
+    cfg=mapping(p,contract);required_channels(p,contract,cfg,conversion_config)
+    out.mkdir(parents=True,exist_ok=False)
     meta,files=metadata(p);definitions=[]
     for f in files:
         with f.open('rb') as stream:
@@ -231,7 +290,10 @@ def normalize(path, output, contract, schema_dir, progress=None):
     from rosbags.typesys import get_types_from_msg
     for kind in ('ArmCommandStatus','HandTelemetryStatus'):
         store.register(get_types_from_msg((Path(schema_dir)/(kind+'.msg')).read_text(),'teleop_interfaces/msg/'+kind))
-    cfg=mapping(p,contract);aliases=cfg['topic_map'];renames=cfg.get('joint_name_map',{})
+    aliases=cfg['topic_map'];renames=cfg.get('joint_name_map',{})
+    from .sources.robot_rosbag2 import modalities
+    robot='sharpa' if 'measured_left_hand' in contract['source_joint_names'] else 'wuji'
+    depth_topics={s['topic'] for s in modalities(robot,conversion_config).values() if s['kind']=='depth'}
     topics={};counts=Counter();dbpath=out/'processing.db3'
     with sqlite3.connect(dbpath) as db:
         db.executescript('CREATE TABLE topics(id INTEGER PRIMARY KEY,name TEXT,type TEXT,serialization_format TEXT,offered_qos_profiles TEXT); CREATE TABLE messages(id INTEGER PRIMARY KEY,topic_id INTEGER,timestamp INTEGER,data BLOB); CREATE INDEX timestamp_idx ON messages(timestamp); CREATE TABLE message_definitions(id INTEGER PRIMARY KEY,topic_type TEXT,encoding TEXT,encoded_message_definition TEXT,type_description_hash TEXT);')
@@ -263,15 +325,16 @@ def normalize(path, output, contract, schema_dir, progress=None):
                             put(target,IMAGE,received,store.serialize_cdr(image,IMAGE))
                         continue
                     value=None
-                    if kind==COMPRESSED and topic=='/cam0/depth/image_raw':
+                    if kind==COMPRESSED and topic in depth_topics:
                         value=store.deserialize_cdr(payload,kind)
                         if value.format!='16UC1; compressedDepth rvl':raise ValueError('Depth needs 16UC1 compressedDepth RVL')
                         from .mcap_rvl import decode_payload
                         _,pixels=decode_payload(bytes(value.data))
                         image=store.types[IMAGE](value.header,*pixels.shape,'16UC1',0,pixels.shape[1]*2,np.frombuffer(pixels.astype('<u2').tobytes(),dtype=np.uint8))
                         kind=IMAGE;payload=store.serialize_cdr(image,kind)
-                    elif kind=='sensor_msgs/msg/JointState' and renames:
-                        value=store.deserialize_cdr(payload,kind);value.name=[renames.get(n,n) for n in value.name]
+                    elif kind=='sensor_msgs/msg/JointState' and (renames or ch.topic in cfg['topic_joint_maps']):
+                        names=cfg['topic_joint_maps'].get(ch.topic,renames)
+                        value=store.deserialize_cdr(payload,kind);value.name=[names.get(n,n) for n in value.name]
                         payload=store.serialize_cdr(value,kind)
                     elif kind=='std_msgs/msg/String' and topic in (contract['topics'][k]['topic'] for k in ('arm_command_status','hand_telemetry_status') if k in contract['topics']):
                         # Require all recorded status fields; never default validity/engagement.
@@ -299,14 +362,23 @@ def normalize(path, output, contract, schema_dir, progress=None):
     info={'version':5,'storage_identifier':'sqlite3','relative_file_paths':['processing.db3'],
           'duration':{'nanoseconds':bounds[1]-bounds[0]},'starting_time':{'nanoseconds_since_epoch':bounds[0]},
           'message_count':sum(counts.values()),'topics_with_message_count':[{'topic_metadata':{'name':name,'type':kind,'serialization_format':'cdr','offered_qos_profiles':''},'message_count':counts[name]} for name,(_,kind) in topics.items()]}
+    shapes={}
+    for entry in assets(p):
+        if entry['key']!='devices_ref':continue
+        for dev in (yaml.safe_load(Path(entry['source']).read_text()) or {}).get('devices',[]):
+            for ch in dev.get('channels',[]):
+                shape=ch.get('native_shape')
+                if not isinstance(shape,list) and ch.get('height') and ch.get('width'):shape=[ch['height'],ch['width']]
+                if isinstance(shape,list):shapes[aliases.get(ch.get('topic'),ch.get('source_topic'))]=shape
+    if shapes:info['convest_sensor_shapes']=shapes
     (out/'metadata.yaml').write_text(yaml.safe_dump({'rosbag2_bagfile_information':info}))
     (out/'collection_state.json').write_text(json.dumps(lifecycle(p)))
     if progress:progress('mcap_processing_view_ready',messages=sum(counts.values()))
 
 
 @contextmanager
-def processing_view(path,contract,schema_dir):
+def processing_view(path,contract,schema_dir,conversion_config=None):
     with tempfile.TemporaryDirectory(prefix='mcap-processing-') as root:
         target=Path(root)/Path(path).name
-        normalize(path,target,contract,schema_dir)
+        normalize(path,target,contract,schema_dir,conversion_config=conversion_config)
         yield target

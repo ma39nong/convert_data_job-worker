@@ -116,7 +116,7 @@ def test_dense_sensor_gaps_are_not_rgb_tolerated_and_reject_internal_range():
     raw=raw_streams();cfg=load_config(WORKSPACE/'configs/wuji.yaml')
     s=raw['cam0'];keep=[i for i in range(31) if i<=6 or i>=13]
     key='observation.depths.cam0';raw[key]=Series(s.times[keep],[0]*len(keep))
-    fake=SimpleNamespace(read_streams=lambda bag,contract:raw,STATUS_MESSAGE_TYPES=[],timestamp_policy=None)
+    fake=SimpleNamespace(read_streams=lambda bag,contract,config=None:raw,STATUS_MESSAGE_TYPES=[],timestamp_policy=None)
     _,aligned=prepare(fake,SimpleNamespace(compact_time_map=None),{'source_start_ns':int(s.times[0]),'source_end_ns':int(s.times[-1])},cfg,{})
     with pytest.raises(RecordingRejected):output_segments({'path':'source'},aligned,cfg)
 
@@ -218,7 +218,7 @@ def test_depth_tolerance_requires_cleaner_seam_rgb_acceptance_and_two_frame_boun
         raw[key]=Series(original.times[keep],[0]*len(keep),original.times[keep])
     before=raw['observation.depths.cam0'].times.copy()
     mapping=CompactTimeMap(((1_400_000_000,1_900_000_000,500_000_000),),frozenset(),'report') if seam else None
-    fake=SimpleNamespace(read_streams=lambda bag,contract:raw,STATUS_MESSAGE_TYPES=[],timestamp_policy=None)
+    fake=SimpleNamespace(read_streams=lambda bag,contract,config=None:raw,STATUS_MESSAGE_TYPES=[],timestamp_policy=None)
     _,aligned=prepare(fake,SimpleNamespace(compact_time_map=mapping),
                       {'source_start_ns':1_000_000_000,'source_end_ns':2_000_000_000},cfg,{})
     np.testing.assert_array_equal(raw['observation.depths.cam0'].times,before)
@@ -282,10 +282,10 @@ def test_depth_rgb_partial_overlap_at_cleaner_seam(seam,overlap,frames,allowed,m
     original_depth_times=raw['observation.depths.cam0'].times.copy()
     mapping=CompactTimeMap(((1_400_000_000,1_900_000_000,500_000_000),),frozenset(),'report') if seam else None
     bag=SimpleNamespace(compact_time_map=mapping)
-    fake=SimpleNamespace(read_streams=lambda bag,contract:raw,STATUS_MESSAGE_TYPES=[],timestamp_policy=None)
+    fake=SimpleNamespace(read_streams=lambda bag,contract,config=None:raw,STATUS_MESSAGE_TYPES=[],timestamp_policy=None)
     item={'source_start_ns':1_000_000_000,'source_end_ns':2_000_000_000}
     _,aligned=prepare(fake,bag,item,cfg,{})
-    monkeypatch.setattr(oracle,'read_streams',lambda bag,contract:raw)
+    monkeypatch.setattr(oracle,'read_streams',lambda bag,contract,config=None:raw)
     _,independent=oracle.audit_recording(bag,{},cfg,item)
     np.testing.assert_array_equal(aligned.valid_mask,independent.valid_mask)
     np.testing.assert_array_equal(raw['observation.depths.cam0'].times,original_depth_times)
@@ -306,7 +306,7 @@ def test_sharpa_tactile_freshness_switch_retains_causality_and_diagnostics(kind)
     key='observation.tactile.left.thumb.'+kind
     keep=[i for i in range(31) if i<=6 or i>=16]
     raw[key]=Series(ts[keep],[np.zeros(6) if kind=='wrench' else 0 for _ in keep],ts[keep])
-    fake=SimpleNamespace(read_streams=lambda bag,contract:raw,STATUS_MESSAGE_TYPES=[],timestamp_policy=None)
+    fake=SimpleNamespace(read_streams=lambda bag,contract,config=None:raw,STATUS_MESSAGE_TYPES=[],timestamp_policy=None)
     item={'source_start_ns':int(ts[0]),'source_end_ns':int(ts[-1]),'path':'source'}
     _,relaxed=prepare(fake,SimpleNamespace(compact_time_map=None),item,cfg,{})
     assert cfg['tactile_freshness_check'] is False
@@ -349,7 +349,7 @@ def test_relaxed_tactile_never_backfills_from_first_future_sample():
     for key in source.modalities('sharpa'):raw[key]=Series(ts,[0]*len(ts),ts)
     key='observation.tactile.left.thumb.deformation'
     raw[key]=Series(ts[6:],[0]*len(ts[6:]),ts[6:])
-    fake=SimpleNamespace(read_streams=lambda bag,contract:raw,STATUS_MESSAGE_TYPES=[],timestamp_policy=None)
+    fake=SimpleNamespace(read_streams=lambda bag,contract,config=None:raw,STATUS_MESSAGE_TYPES=[],timestamp_policy=None)
     item={'source_start_ns':int(ts[0]),'source_end_ns':int(ts[-1]),'path':'source'}
     _,aligned=prepare(fake,SimpleNamespace(compact_time_map=None),item,cfg,{})
     assert not aligned.valid_mask[:6].any() and aligned.valid_mask[6:].all()

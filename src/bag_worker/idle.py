@@ -183,13 +183,13 @@ def inspect_bag(bag: Bag, config=None):
     return report
 
 
-def trim_bag(source, output, config=None, custom_dir=None, progress=lambda **kw: None, *, image_time_basis='capture', mcap_contract=None, mcap_schema_dir=None):
+def trim_bag(source, output, config=None, custom_dir=None, progress=lambda **kw: None, *, image_time_basis='capture', mcap_contract=None, mcap_schema_dir=None, mcap_conversion_config=None):
     from convest.mcap_input import is_mcap,processing_view,assets,check_assets
     if is_mcap(source):
         if mcap_contract is None or mcap_schema_dir is None:
             raise ValueError('MCAP清洗需要明确机型转换配置，请从工作流UI启动')
         shared=assets(source)
-        with processing_view(source,mcap_contract,mcap_schema_dir) as view:
+        with processing_view(source,mcap_contract,mcap_schema_dir,mcap_conversion_config) as view:
             report=trim_bag(view,output,config,custom_dir,progress,image_time_basis=image_time_basis)
         check_assets(shared)
         import json

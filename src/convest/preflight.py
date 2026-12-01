@@ -21,11 +21,11 @@ def select_names(source,episodes=None,episode_list=None):
 
 
 
-def validate_media_endpoints(bag,streams,robot):
+def validate_media_endpoints(bag,streams,robot,config=None):
     """Check actual codecs and shapes before any output bag is created."""
     from .sources.robot_rosbag2 import modalities
     sensors={}
-    for key,spec in modalities(robot).items():
+    for key,spec in modalities(robot,config).items():
         if spec['kind']=='wrench':continue
         images=[bag.raw_image(ref,spec['kind']) for ref in (streams[key].values[0],streams[key].values[-1])]
         if images[0].shape!=images[1].shape or any(v<=0 for v in images[0].shape):raise ValueError(f'Sensor shape changed: {key}')
@@ -47,7 +47,7 @@ def inspect_sources(config,episodes=None,episode_list=None):
         try:
             before=snapshot(path)
             profile={}
-            ready=check_ready(path,contract,config['schema_dir'],profile)
+            ready=check_ready(path,contract,config['schema_dir'],profile,conversion_config=config)
             item=discover(path)[0]
             if not item['eligible']:raise ValueError(item['reason'])
             rgb,sensors,profiles=profile['rgb_shapes'],profile['sensor_shapes'],profile['streams']

@@ -381,6 +381,7 @@ class Bag:
                 'version': 5, 'storage_identifier': 'sqlite3', 'compression_format': '', 'compression_mode': ''}
             lo = min(x['starting_time']['nanoseconds_since_epoch'] for x in fileinfo)
             hi = max(x['starting_time']['nanoseconds_since_epoch'] + x['duration']['nanoseconds'] for x in fileinfo)
+            meta.setdefault('convest_original_message_counts',{r['topic_metadata']['name']:r['message_count'] for r in meta.get('topics_with_message_count',[])})
             meta.update(starting_time={'nanoseconds_since_epoch': lo}, duration={'nanoseconds': hi-lo},
                         message_count=kept_total, relative_file_paths=[x['path'] for x in fileinfo], files=fileinfo)
             original_topics = {x['topic_metadata']['name']: x['topic_metadata'] for x in meta.get('topics_with_message_count', [])}

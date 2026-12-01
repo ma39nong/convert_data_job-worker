@@ -52,7 +52,7 @@ def test_delivers_final_receipt_and_cleans_only_owned_batch(setup):
     assert invoke(q, 'prepare') == result
 
 
-@pytest.mark.parametrize('variant,group', [('normal', 'A'), ('speedup', 'B')])
+@pytest.mark.parametrize('variant,group', [('normal', 'A'), ('speedup', 'B'), ('normal','D'), ('speedup','D')])
 @pytest.mark.parametrize('scene', ['scene', 'grape-tomato/only-grape', 'farm/row/scene'])
 @pytest.mark.parametrize('artifact', ['batch', '.workflow-pairs/report'])
 def test_nested_scene_dataset_and_pair_report_publication(setup, variant, group, scene, artifact):

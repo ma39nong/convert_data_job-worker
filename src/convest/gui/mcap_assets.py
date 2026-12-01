@@ -2,6 +2,7 @@
 import os
 from pathlib import Path
 import posixpath
+import re
 from convest.config import digest
 from convest.ingest.batches import durable_json
 from convest.capture.transfer import manifest,ensure_real_path
@@ -15,7 +16,11 @@ def archive_assets(source):
         target=Path(entry['source'])
         if target.is_relative_to(source):continue  # already part of the episode's exact manifest
         if '_shared' in target.parts:
-            target=Path(*target.parts[:target.parts.index('_shared')+1])
+            index=target.parts.index('_shared')+1
+            # Versioned dependencies are immutable units. Do not back up the
+            # entire growing _shared tree or conflict when a new version appears.
+            if len(target.parts)>index and re.fullmatch('[0-9a-f]{64}',target.parts[index]):index+=1
+            target=Path(*target.parts[:index])
         elif not entry['directory']:target=target.parent
         ensure_real_path(target)
         roots[str(target)]={'source':str(target),'relative':os.path.relpath(target,source),

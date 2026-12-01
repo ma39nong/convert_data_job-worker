@@ -13,7 +13,11 @@ from .config import digest
 def validation_context(config):
     contract = Path(config['contract'])
     schemas = Path(config['schema_dir'])
-    return digest({'contract': contract.read_text(),
+    from .sources.robot_rosbag2 import CONVERSION_DEFAULTS,MISSING_POLICIES,conversion_options,missing_policies
+    options={'conversion_options':conversion_options(config)} if any(k in config for k in CONVERSION_DEFAULTS) else {}
+    if any(k in config for k in MISSING_POLICIES):options['missing_policies']=missing_policies(config)
+    if 'zero_fill_shapes' in config:options['zero_fill_shapes']=config['zero_fill_shapes']
+    return digest({'contract': contract.read_text(), **options,
                    'schemas': {p.name: p.read_text() for p in sorted(schemas.glob('*.msg'))}})
 
 

@@ -44,7 +44,15 @@ def check_input(bag,route,expected,progress=None):
         require_format(bag,route['input_format'])
     cfg=route['conversion'];contract=yaml.safe_load(Path(cfg['contract']).read_text());profile={}
     context=validation_context(cfg)
-    ready=check_ready(bag,contract,cfg['schema_dir'],profile,progress)
+    rejection=None
+    from convest.quality import RecordingRejected
+    try:ready=check_ready(bag,contract,cfg['schema_dir'],profile,progress,conversion_config=cfg)
+    except RecordingRejected as exc:
+        if exc.details.get('policy')!='missing_modality':raise
+        from convest.jobs import check_raw_ready
+        ready=check_raw_ready(bag,progress)
+        rejection={'reason':exc.reason,'details':exc.details}
+
     if context!=validation_context(cfg):raise InputChanged('Validation definitions changed during readiness check')
     item=discover(bag)[0]
     if not item['eligible']:raise ValueError(item['reason'])
@@ -56,7 +64,7 @@ def check_input(bag,route,expected,progress=None):
     identity=digest({'robot':route['robot'],'group':route['group'],'episode':bag.name,'files':files,
                      **({'mcap_assets':[{'relative':a['relative'],'files':a['files']} for a in ready.get('external_assets',[])]} if ready.get('input_format')=='mcap' else {})})
     return {'content_identity':identity,'recording_id':item['source_recording_id'],'input':str(bag),'snapshot':expected,'files':files,
-            'validation_context':context,
+            'validation_context':context, **({'modality_rejection':rejection} if rejection else {}),
             'readiness':ready,'input_profile':profile,'readiness_basis':'configured input directory discovery; observed stability and structural validation; no uploader protocol dependency'}
 
 

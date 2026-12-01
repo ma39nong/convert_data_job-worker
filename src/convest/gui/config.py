@@ -10,8 +10,12 @@ from convest.ingest.batches import durable_json
 from convest.capture.config import load as load_capture
 from .transport import endpoint
 from .oss_transfer import DEFAULT_DELIVERY
+from convest.group_policies import defaults as default_group_policies,policies,source_groups
 
 ROOT = WORKSPACE / 'outputs/gui'
+from convest.sources.robot_rosbag2 import MISSING_POLICIES,missing_policies
+
+CONVERSION_OPTIONS = ('convert_head_depth', 'convert_wrist_depth', 'convert_hand_tactile')
 
 
 def component(value):
@@ -50,7 +54,8 @@ def new_task(index=1):
             'lerobot_root': '/data/data-demo/real/tomato/data/lerobot/sharpa/full-block-more',
             'normal_root': '/mnt/data/train_platform/datasets/tomato_sharpa/normal/full-block-more',
             'speedup_root': '/mnt/data/train_platform/datasets/tomato_sharpa/speedup/full-block-more',
-            'batch_group_size': 100, 'include_existing': True, 'delete_raw': True, 'auto_upload_paths': True, 'delete_lerobot': False}
+            'batch_group_size': 100, 'include_existing': True, 'delete_raw': True, 'group_policies':default_group_policies(), 'auto_upload_paths': True, 'delete_lerobot': False,
+            **{key: True for key in CONVERSION_OPTIONS}, **missing_policies()}
 
 
 def defaults():
@@ -86,8 +91,14 @@ def validate(settings):
         generated = default_upload_paths(t)
         # Older custom destinations remain manual; never silently redirect old data.
         t.setdefault('auto_upload_paths', all(t.get(k) == v for k, v in generated.items()))
+        t.setdefault('delete_raw',True)  # Kept only for historical settings migration.
+        t['group_policies']=policies(t)
         t.setdefault('delete_lerobot', False)
         t.setdefault('batch_group_size', 100)
+        t.update(missing_policies(t))
+        for key in CONVERSION_OPTIONS:
+            t.setdefault(key, True)
+            if type(t[key]) is not bool: raise ValueError('高级LeRobot转换选项须为勾选开关')
         if type(t['batch_group_size']) is not int or not 1 <= t['batch_group_size'] <= 1000000:
             raise ValueError('累计上传条数必须是 1 到 1000000 之间的整数')
         for key in ('enabled', 'include_existing', 'delete_raw', 'auto_upload_paths', 'delete_lerobot'):
@@ -129,28 +140,33 @@ def runtime(settings, task):
         for variant in ('normal', 'speedup'):
             if not Path(task[variant + '_root']).is_relative_to(delivery['final_root']):
                 raise ValueError('OSS 中转模式下训练目录须位于 ' + delivery['final_root'])
-    semantic = {k: v for k, v in task.items() if k not in ('name', 'enabled', 'auto_upload_paths', 'delete_lerobot', 'batch_group_size')}
+    semantic = {k: v for k, v in task.items() if k not in ('name', 'enabled', 'auto_upload_paths', 'delete_lerobot', 'batch_group_size', 'delete_raw')}
     if semantic.get('input_format')=='rosbag':semantic.pop('input_format')  # Preserve old version identities.
     version = digest({'task': semantic, 'data_server': settings['data_server'], 'training_server': settings['training_server'],
                       'protocol': 'gui-workflow-v1'})[:20]
     root = ROOT / 'runs' / task['id'] / version
     root.mkdir(parents=True, exist_ok=True)
     source = Path(task['source'])
-    groups = [source.name] if source.name in ('A', 'B') else [g for g in ('A','B') if (source / g).is_dir()]
-    if not groups: raise ValueError(f'{task["name"]}：输入父目录下需要 A/、B/，也可直接选择其中一个')
-    routes = [{'robot': task['robot'], 'group': g, 'source': str(source if source.name == g else source / g)} for g in groups]
-    for r in routes:
-        if not Path(r['source']).is_dir() or Path(r['source']).is_symlink(): raise ValueError('输入目录不存在或为软链接')
+    selected=policies(task)
+    if not source.is_dir() or source.is_symlink():raise ValueError('输入目录不存在或为软链接')
+    scoped=source_groups(task)
+    groups=[g for g in scoped if selected[g]['convert']]
+    routes = [{'robot': task['robot'], 'group': g, 'source': str(scoped[g]),
+               'upload_raw':selected[g]['upload'],'delete_raw_after_upload':selected[g]['delete_raw']} for g in groups]
+    for route in routes:
+        if Path(route['source']).is_symlink(): raise ValueError('输入目录不可为软链接')
     cfg = {'schema_version': 1, 'state_root': str(root/'capture/state'), 'work_root': str(root/'capture/work'),
            'local_batch_root': str(root/'capture/batches'), 'remote_raw_root': task['raw_root'],
            'remote_dataset_root': task['lerobot_root'], 'delivery_mode': 'daily', 'batch_hours': 24,
-           'delete_raw_after_upload': task['delete_raw'], 'cleanup_intermediates': True,
+           'delete_raw_after_upload': False, 'cleanup_intermediates': True,
+           'group_policies':selected,'allow_archive_only':True,
            'poll_seconds': 5, 'stable_scans': 3, 'stable_seconds': 60, 'retry_seconds': 30,
            'max_attempts': 3, 'max_jobs_per_scan': 1, 'initial_history': {'mode': 'all' if task['include_existing'] else 'none'},
            'routes': routes,
            'route_targets': {f'{task["robot"]}-{g}': {'raw': str(Path(task['raw_root'])/g),
                            'dataset': str(Path(task['lerobot_root'])/g)} for g in groups}}
     if task.get('input_format','rosbag')=='mcap':cfg['input_format']='mcap'
+    cfg['conversion_options']={**{key:task.get(key,True) for key in CONVERSION_OPTIONS}, **missing_policies(task)}
     file = root/'capture.yaml'
     if not file.exists(): file.write_text(yaml.safe_dump(cfg, allow_unicode=True, sort_keys=False))
     capture = load_capture(file)
@@ -162,7 +178,7 @@ def runtime(settings, task):
     capture['batch_group_size']=task.get('batch_group_size',100)
     for route in capture['routes']:
         route.update(batch_name_format='seal-mmdd-v1',batch_group_size=capture['batch_group_size'])
-    training = {'capture': capture, 'state_root': str(root/'training/state'), 'output_root': str(root/'training/datasets'),
+    training = {'group_policies':selected,'capture': capture, 'state_root': str(root/'training/state'), 'output_root': str(root/'training/datasets'),
                 'poll_seconds': 5, 'retry_seconds': 30, 'workers': 2, 'cmax': 3.0, 'min_free_gib': 8,
                 'training_target': settings['training_server'], 'destination_name_format': 'variant-short-v1'}
     training['fingerprint'] = digest({'capture': capture['fingerprint'], 'task': semantic,

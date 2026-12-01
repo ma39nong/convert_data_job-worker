@@ -6,14 +6,15 @@ Legacy C/D runs must hold all worker locks; their unused training tasks are reti
 import json
 from convest.recordings import EPISODE
 from pathlib import Path
+from convest.group_policies import converts,policy
 import re
 import sqlite3
 import time
 
 from convest.config import digest
 from convest.ingest.batches import durable_json
-from convest.ingest.inputs import snapshot
-from convest.capture.transfer import ensure_real_path, manifest
+from convest.ingest.inputs import snapshot,require_same
+from convest.capture.transfer import ensure_real_path, manifest,verify_tree
 from convest.training import worker as training
 from . import retention
 
@@ -48,6 +49,14 @@ def members(spec, src):
 
 def raw_receipt(spec, p, fresh=False):
     """Resolve a legacy raw receipt or a matching new ABCD archival receipt."""
+    if not policy(spec['task'],p['group'])['upload']:
+        # Conversion-only keeps the original locally; do not invent a remote raw receipt.
+        require_same(p['source'],p['source_snapshot'])
+        verify_tree(Path(p['source']),p['raw_files'])
+        if p.get('mcap_assets'):
+            from convest.mcap_input import check_assets
+            check_assets(p['mcap_assets'])
+        return True
     cap=spec['capture'];dest=str(Path(spec['task']['raw_root'])/p['group']/p['episode'])
     if p.get('mcap_assets'):
         from .mcap_assets import deliver
@@ -149,7 +158,7 @@ def release_work(spec, row):
 def unqueued_cd(spec, tasks):
     """C/D may have a complete capture batch but no training task at all."""
     known={(json.loads(t['spec']).get('route'),json.loads(t['spec']).get('batch_id')) for t in tasks}
-    routes={r['id']:r for r in spec['capture'].get('routes',[]) if r['group'] in ('C','D')}
+    routes={r['id']:r for r in spec['capture'].get('routes',[]) if r['group'] in ('C','D') and not converts(spec['task'],r['group'])}
     if not routes:return []
     result=[]
     with sqlite3.connect(Path(spec['capture']['state_root']).joinpath('queue.sqlite3').as_uri()+'?mode=ro',uri=True) as db:
@@ -166,7 +175,7 @@ def unqueued_cd(spec, tasks):
 
 def unbatched_cd(spec):
     """Older failed/excluded C/D attempts may never have entered any batch."""
-    routes={r['id']:r for r in spec['capture'].get('routes',[]) if r['group'] in ('C','D')}
+    routes={r['id']:r for r in spec['capture'].get('routes',[]) if r['group'] in ('C','D') and not converts(spec['task'],r['group'])}
     if not routes:return []
     result=[]
     with sqlite3.connect(Path(spec['capture']['state_root']).joinpath('queue.sqlite3').as_uri()+'?mode=ro',uri=True) as db:
@@ -189,7 +198,7 @@ def legacy_cd_work(spec,row,apply=False):
     state=Path(spec['training']['state_root'])/'cd-work-retention'/(tid+'.json')
     if state.exists() and read(state).get('status')=='released':return 'released'
     route=next(r for r in spec['capture']['routes'] if r['id']==p['route'])
-    if route['group'] not in ('C','D') or route['id']!=route['robot']+'-'+route['group']:raise ValueError('Invalid C/D work route')
+    if converts(spec['task'],route['group']) or route['group'] not in ('C','D') or route['id']!=route['robot']+'-'+route['group']:raise ValueError('Invalid C/D work route')
     allowed=work_paths(spec,route,[p],require_complete=False)
     raw_receipt(spec,p,fresh=apply)
     if not apply:return 'candidate'
@@ -201,7 +210,7 @@ def legacy_cd(spec, db, row, apply=False):
     src=json.loads(row['spec']);cfg=spec['training'];tid=row['id']
     state=Path(cfg['state_root'])/'cd-retention'/(tid+'.json')
     if state.exists() and read(state).get('status')=='released':return 'released'
-    if src['group'] not in ('C','D') or not re.fullmatch('[a-f0-9]{64}',tid):raise ValueError('Invalid legacy C/D task')
+    if converts(spec['task'],src['group']) or src['group'] not in ('C','D') or not re.fullmatch('[a-f0-9]{64}',tid):raise ValueError('Invalid legacy C/D task')
     route,recordings=members(spec,src)
     source=Path(src['source']);store=Path(route['output'])/'.ingest'
     generation_store=store/'streams'/src['batch_id']/'.worker-generations/current'

@@ -13,6 +13,7 @@ import sqlite3
 import time
 
 from convest.config import digest
+from convest.group_policies import converts
 from convest.ingest.batches import durable_json
 from convest.ingest.inputs import snapshot, require_same
 from convest.capture.transfer import ensure_real_path, manifest, verify_tree
@@ -28,20 +29,20 @@ def read(path):
 
 
 def policy(root):
-    path = Path(root) / 'cleanup-policy.json'
-    return validate(read(path)) if path.exists() else dict(DEFAULT)
+    # Delivery cleanup is mandatory. Legacy disabled/day settings are ignored.
+    return dict(DEFAULT)
 
 
 def validate(value):
-    if type(value.get('enabled')) is not bool:
-        raise ValueError('清理策略需包含自动清理开关')
-    # Old day settings are ignored. An explicitly disabled policy stays disabled.
-    return {'enabled': value['enabled']}
+    # Compatibility for older clients; disabling is no longer supported.
+    if value.get('enabled') is not True:
+        raise ValueError('交付完成后清理为固定行为，无需保存策略，也不能关闭')
+    return dict(DEFAULT)
 
 
 def pair_path(spec, row):
     p = json.loads(row['payload']); source_spec = json.loads(row['spec'])
-    if (source_spec['robot'] not in ('sharpa', 'wuji') or source_spec['group'] not in ('A', 'B')
+    if (source_spec['robot'] not in ('sharpa', 'wuji') or not converts(spec['task'],source_spec['group'])
             or (p['robot'], p['group']) != (source_spec['robot'], source_spec['group'])):
         raise ValueError('Invalid pair route')
     expected = Path(spec['training']['output_root']) / source_spec['robot'] / source_spec['group'] / training.pair_name(source_spec, row['id'])
@@ -153,7 +154,7 @@ def sweep(spec, db, apply=False, allow_legacy_cd=False):
             if not re.fullmatch('[a-f0-9]{64}',row['id']):raise ValueError('Invalid cleanup task identity')
             source=json.loads(row['spec'])
             item['name']=source.get('name',row['id'])
-            if source.get('group') in ('C','D'):
+            if source.get('group') in ('C','D') and not converts(spec['task'],source['group']):
                 item['name']=source['name']
                 if not allow_legacy_cd:
                     item['reason']='旧C/D转换残留，请停止任务后清理';continue

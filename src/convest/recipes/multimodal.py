@@ -2,10 +2,11 @@
 import numpy as np
 from convest.align import align, valid_segments
 from convest.quality import RecordingRejected
-from convest.sources.robot_rosbag2 import modalities
+from convest.sources.robot_rosbag2 import modalities, conversion_options
 
 
 def validate_config(config):
+    conversion_options(config)
     if type(config.get('tactile_freshness_check', True)) is not bool:
         raise ValueError('tactile_freshness_check must be a boolean')
     if config.get('image_time_basis', 'capture') not in ('receive', 'capture'):
@@ -31,7 +32,7 @@ def validate_contract(contract, config):
 
 
 def prepare(source, bag, item, config, contract):
-    streams = source.read_streams(bag,contract)
+    streams = source.read_streams(bag,contract,config)
     expected_hand_dim = 20 if config['robot']=='wuji' else 22
     if any(len(streams[f'action.{s}_hand'].values[0]) != expected_hand_dim for s in ('left','right')):
         raise ValueError('Input robot differs from configured robot')
@@ -44,9 +45,14 @@ def prepare(source, bag, item, config, contract):
     tactile_diagnostics={}
     extra_good={}
     extra_ages={}
-    for key in modalities(config['robot']):
+    for key in modalities(config['robot'],config):
         series=streams[key]
         index=series.indices(aligned.timeline)
+        if getattr(series,'not_collected',False):
+            aligned.source_indices[key]=np.full(len(aligned.timeline),-1,dtype=np.int64)
+            extra_good[key]=np.ones(len(aligned.timeline),dtype=bool)
+            extra_ages[key]=np.zeros(len(aligned.timeline),dtype=np.int64)
+            continue
         age=aligned.timeline-series.times[np.maximum(index,0)]
         good=(index>=0)&(age>=0)&(age<=int(config['max_staleness_ms']*1e6))
         gate=good
@@ -71,7 +77,7 @@ def prepare(source, bag, item, config, contract):
     for gap in aligned.report['camera_short_gap_tolerance']['gaps']:
         if 'cam0' in gap['cameras']:
             rgb_allowed[slice(*gap['bounds'])]=True
-    for a,b in valid_segments(~extra_good[depth],1):
+    for a,b in valid_segments(~extra_good[depth],1) if depth in extra_good else ():
         if a==0 or b==len(aligned.timeline) or b-a>config['camera_short_gap_max_frames']:continue
         nearby=[c for c in boundaries if aligned.timeline[a-1]<=c<=aligned.timeline[b]]
         age=extra_ages[depth][a:b]
@@ -121,6 +127,7 @@ def prepare(source, bag, item, config, contract):
                 state_offset+=2*n;action_offset+=n
             seams.append({'compact_boundary_ns':int(boundary),'grid_indices':[i-1,i],
                           'both_frames_valid':bool(aligned.valid_mask[i-1:i+1].all()),'groups':delta})
+    aligned.report['not_collected_modalities']=[k for k,s in streams.items() if getattr(s,'not_collected',False)]
     aligned.report['splice_audit']={'policy':'report only; does not change accepted trimming decisions','seams':seams}
     return streams,aligned
 

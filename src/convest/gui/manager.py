@@ -188,9 +188,7 @@ class Manager:
 
     def cleanup_policy(self, value):
         from . import cleanup
-        cfg=cleanup.validate(value)
-        with self.lock: durable_json(self.root/'cleanup-policy.json',cfg)
-        return cfg
+        return cleanup.validate(value)
 
     def cleanup_tick(self):
         from . import cleanup
@@ -232,6 +230,10 @@ class Manager:
                     item['raw_upload']={**archive_progress,'archive':True}
                 spec=read(root/'spec.json',{})
                 item['batch_policy']['size']=spec.get('capture',{}).get('batch_group_size',task.get('batch_group_size',100))
+                item['batch_policy']['groups']=[r['group'] for r in spec.get('capture',{}).get('routes',[])]
+                from convest.group_policies import policies
+                saved_task=spec.get('task',task)
+                item['processing_policy']={'source':saved_task.get('source',task['source']),'input_format':saved_task.get('input_format','rosbag'),'group_policies':policies(saved_task)}
                 routes=spec.get('capture',{}).get('routes',[])
                 catalogue={}
                 for route in routes:

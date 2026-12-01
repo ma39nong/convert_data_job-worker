@@ -16,7 +16,7 @@ A/B 只读解码 MCAP，建立临时处理视图后复用既有清洗、转换�
 
 ## 新话题与设备映射
 
-采集规范改变了话题和消息布局，不能只改文件后缀。兼容原有话题的 MCAP 可直接处理。标准设备话题需在 episode 内 `processing.yaml`，或其 `assets.config_ref` 指向的 `configs/processing.yaml` 中明确映射，例如：
+采集规范改变了话题和消息布局，不能只改文件后缀。兼容原有话题的 MCAP 可直接处理。对于已经在 `devices.yaml` 声明 `source_topic` 的通道，自动恢复到现有 contract 中的原话题；相机也可使用明确的角色声明。其他标准设备话题需在 episode 内 `processing.yaml`，或其 `assets.config_ref` 指向的 `configs/processing.yaml` 中明确映射，例如：
 
 ```yaml
 topic_map:
@@ -34,13 +34,15 @@ topic_map:
 joint_name_map: {}
 ```
 
-这是配置示例，不是已经确认的新采集端实际 topic。其他必需触觉通道按同样方式映射到现有机型 contract；所有测量关节的 position/velocity 仍需真实提供。`assets.devices_ref` 指向的设备配置如已声明 RGB 的 `head/wrist_left/wrist_right` 角色，可以分别映射到 cam0/cam2/cam1；未明确声明时须手动映射。新规范的其他扩展模态保留在 MCAP 原包，本阶段只发布现有 LeRobot 支持的必需字段；32FC1 浮点深度不静默量化为uint16，留待新版字段协议适配。
+这是手动配置示例。其他必需触觉通道按同样方式映射到现有机型 contract；所有测量关节的 position/velocity 仍需真实提供。`assets.devices_ref` 指向的设备配置如已声明 RGB 的 `head/wrist_left/wrist_right` 角色，可以分别映射到 cam0/cam2/cam1；未明确声明时须手动映射。新规范的其他扩展模态保留在 MCAP 原包，本阶段只发布现有 LeRobot 支持的必需字段；32FC1 浮点深度不静默量化为uint16，留待新版字段协议适配。
+
+Sharpa 录制器 1.2.0 的四路动作可直接根据设备声明适配：左右臂必须明确来自 `/teleop/validated_arm_commands`、语义为 `gateway_validated_target_not_measured_state`，并给出完整命名映射；每一侧独立保留其原始消息时间，不补另一侧动作。左右手使用 `sdk_submitted_target_not_measured_state`，按关节名处理侧别前缀。单位必须为 rad、目标必须为 absolute。不会把 source、dispatch 快照或实测反馈作为已下发动作。映射只作用于对应动作话题，不改变实测关节名。
 
 现有转换依赖真实的控制接管、命令接受与故障状态，不能从“有动作消息”推断有效或将缺失状态全部填 true。支持采集端使用标准 `std_msgs/msg/String` 记录完整控制状态 JSON，再通过 `topic_map` 映射至原状态通道；JSON 字段须完整对应仓库 `schemas/ArmCommandStatus.msg` / `HandTelemetryStatus.msg`（Header/Time 也是对象，布尔字段必须为布尔值）。这只是转换器内部兼容视图，MCAP 仍无需自定义 ROS 消息。如果新采集端不提供这些信息，应先设计新的状态有效性适配并用真实样本确认，不能绕过检查。缺少映射、测量维数或状态证据时，任务提示错误并保留原包。
 
 ## 共享资产归档与删除
 
-按 `episode.json assets` 解析自包含或三级共享引用。仅接收相对路径，拒绝软链接和越过共享/模型根的文件；引用文件有 SHA256 时须一致。外置 `_shared` 整体与显式模型目录先按原相对关系上传，整目录远端清单/SHA256 和凭据确认后再上传该 episode。远端引用必须落在配置的 MCAP 根内；已有同名不同内容的共享目录报冲突保留，不覆盖。不同 session 使用不同目录/版本，不能把不同标定静默复用到同名 `_shared`。
+按 `episode.json assets` 解析自包含或三级共享引用。仅接收相对路径，拒绝软链接和越过共享/模型根的文件；引用文件有 SHA256 时须一致。外置 `_shared/<64位内容版本>` 与显式模型目录先按原相对关系上传，只上传该 episode 实际引用的版本，不把其他版本混进同一次共享目录备份。旧无内容版本的 `_shared` 布局保持兼容。整目录远端清单/SHA256 和凭据确认后再上传该 episode。远端引用必须落在配置的 MCAP 根内；已有同名不同内容的共享目录报冲突保留，不覆盖。不同 session 使用不同目录/版本，不能把不同标定静默复用到同名 `_shared`。
 
 成功删除本机单条原包前，必须确认 episode 和外置共享资产的远端完整备份。恢复删除时也重新核验共享资产。共享配置/模型本身不随单条 episode 删除。A/B 仍先确保本地转换安全入批；C/D 在原包和共享资产备份确认后按开关释放。完整 LeRobot 与两训练版本按原有交付完成后清理规则执行。
 
@@ -50,6 +52,8 @@ joint_name_map: {}
 
 附件《数据格式要求》及 `lerobot-conformance` 的 `native_indexed_v2` 另行开发：原生频率、异步 state/action nullable、streams/indices、原生视频 remux、最近邻行映射等尚未加入当前训练链路。本阶段的 RGB 仍按现有 30Hz 转换流程编码，不能声称通过新版 remux/原生索引发布规范。`recorder-conformance` 用于录制器上线认证，不作为 C/D 日常质量门禁；用户提供的两个检查包保存在本次 outputs 参考目录，未安装为全局 skill 或接管现有流程。
 
-新增回归使用真实 ROS2 CDR/MCAP/Zstd、标准 String 状态、H264 视频和共享引用，验证源文件不变、完整 LeRobot→normal/speedup 交付、原包删除、CRC/完成标记/缺状态拒绝、共享远端损坏时保留等行为。当前尚无用户真实 MCAP 录制；真实话题、关节、控制状态和共享布局的首批验收仍待采集端给出样本，不能把合成回归当生产录制器认证。
+新增回归使用真实 ROS2 CDR/MCAP/Zstd、标准 String 状态、H264 视频和共享引用，验证源文件不变、完整 LeRobot→normal/speedup 交付、原包删除、CRC/完成标记/缺状态拒绝、共享远端损坏时保留等行为。
+
+2026-11-30 已用用户提供的 A90/B96/C97/D101 真实样包验证完整文件清单、MCAP CRC/计数及共享引用。D101 的只读兼容视图已通过数值流和必需 RGB/头部深度/十指触觉读取检查；这不是清洗、30Hz 对齐或训练发布的整链验收。该次验收按默认必需触觉合同检查，因此未启用触觉的 A90/B96 只归档并报告缺失通道。随后用户明确要求三个高级开关同时接入实际转换：在 GUI 中取消“转换双手触觉”并保存后，可按不含触觉字段的合同转换此类录制；仍勾选时按右侧策略处理缺失：默认“报错”排除整条并继续下一条，“跳过”补零并记录未采集标记。头部/腕部深度同样按各自开关和策略读取、校验及输出，已采集流的质量规则不变。补零形状与标记详见 `gui.md`。C97 的执行结果 FAILED 与录制 manifest complete 分开处理，不改写原始执行记录。C/D 正式运行依然只做原包归档，不自动转换。以上不构成录制器完整认证，也不代表已符合第二阶段原生发布规范。
 
 MCAP Python API 依据：[官方 ROS2 读写说明](https://mcap.dev/docs/python/ros2_noenv_example)、[Reader API](https://mcap.dev/docs/python/mcap-apidoc/mcap.reader)。

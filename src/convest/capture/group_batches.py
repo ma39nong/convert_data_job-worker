@@ -1,4 +1,4 @@
-"""Seal A+B together at a persistent source-count boundary, without mixing datasets."""
+"""Seal enabled conversion categories together at a persistent source-count boundary, without mixing datasets."""
 from contextlib import contextmanager
 import fcntl
 import json

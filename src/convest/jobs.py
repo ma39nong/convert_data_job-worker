@@ -1,5 +1,6 @@
 """Local, resumable trim -> convert -> verify jobs. Inputs remain read-only."""
 from pathlib import Path
+from convest.quality import RecordingRejected
 import fcntl
 import hashlib
 import json
@@ -69,27 +70,27 @@ def check_raw_ready(path,progress=None):
     return ready
 
 
-def check_ready(path,contract,schema_dir,profile=None,progress=None):
+def check_ready(path,contract,schema_dir,profile=None,progress=None,*,conversion_config=None):
     """Full conversion readiness; raw archival does not require sensor/robot contracts."""
     ready=check_raw_ready(path,progress)
     path=Path(ready['source']);before=ready['snapshot']
     if ready.get('input_format')=='mcap':
         from .mcap_input import processing_view,check_assets
-        with processing_view(path,contract,schema_dir) as view:
-            check_ready(view,contract,schema_dir,profile,progress)
+        with processing_view(path,contract,schema_dir,conversion_config) as view:
+            check_ready(view,contract,schema_dir,profile,progress,conversion_config=conversion_config)
         check_assets(ready['external_assets'])
         if snapshot(path)!=before:raise ValueError('MCAP changed during readiness check')
         return ready
     # Decode low-dimensional streams and inspect all required sensor headers before trimming.
     if progress:progress('required_streams')
     with Bag(path,schema_dir) as bag:
-        streams=read_streams(bag,contract)
+        streams=read_streams(bag,contract,conversion_config)
         hand=22 if 'measured_left_hand' in contract['source_joint_names'] else 20
         for group,n in zip(('left_arm','right_arm','left_hand','right_hand'),(7,7,hand,hand)):
             if len(streams[f'state.{group}'].values[0])!=2*n or len(streams[f'action.{group}'].values[0])!=n:
                 raise ValueError(f'Robot group dimensions do not match: {group}')
         from .preflight import validate_media_endpoints
-        rgb,sensors=validate_media_endpoints(bag,streams,'sharpa' if 'measured_left_hand' in contract['source_joint_names'] else 'wuji')
+        rgb,sensors=validate_media_endpoints(bag,streams,'sharpa' if 'measured_left_hand' in contract['source_joint_names'] else 'wuji',conversion_config)
         if profile is not None:
             from .reporting import stream_profile
             profile.update(streams={k:stream_profile(v) for k,v in streams.items()},rgb_shapes=rgb,sensor_shapes=sensors)
@@ -151,7 +152,7 @@ def run(config,run_root,episodes=None,resume=False,workers=1,episode_list=None,*
                     if progress:progress('source_readiness_reused' if receipt.kind=='source' else 'working_copy_readiness_reused')
                 else:
                     profile={}
-                    ready=check_ready(source/name,contract,config['schema_dir'],profile,progress)
+                    ready=check_ready(source/name,contract,config['schema_dir'],profile,progress,conversion_config=config)
                 job['input_profile']=profile
                 if old.get('readiness') and ready!=old['readiness']:raise ValueError('Source differs from prior job snapshot')
                 transition('ready',readiness=ready,error=None)
@@ -170,12 +171,14 @@ def run(config,run_root,episodes=None,resume=False,workers=1,episode_list=None,*
                 else:
                     transition('trimming')
                     if image_time_basis == 'capture':
-                        report=trim_bag(source/name,target,image_time_basis='capture',**({'mcap_contract':contract,'mcap_schema_dir':config['schema_dir']} if ready.get('input_format')=='mcap' else {}))
+                        report=trim_bag(source/name,target,image_time_basis='capture',**({'mcap_contract':contract,'mcap_schema_dir':config['schema_dir'],'mcap_conversion_config':config} if ready.get('input_format')=='mcap' else {}))
                     else:
-                        report=trim_bag(source/name,target,image_time_basis='receive',**({'mcap_contract':contract,'mcap_schema_dir':config['schema_dir']} if ready.get('input_format')=='mcap' else {}))
+                        report=trim_bag(source/name,target,image_time_basis='receive',**({'mcap_contract':contract,'mcap_schema_dir':config['schema_dir'],'mcap_conversion_config':config} if ready.get('input_format')=='mcap' else {}))
                 transition('trimmed',cleaned=str(target),cleaned_snapshot=snapshot(target),
                            deleted_seconds=report['deleted_seconds'])
                 results.append(job.copy())
+            except RecordingRejected as exc:
+                transition('excluded',quality_rejection={'reason':exc.reason,'details':exc.details},error=None);results.append(job.copy())
             except Exception as exc:
                 transition('failed',error=f'{type(exc).__name__}: {exc}');results.append(job.copy())
         good=[j for j in results if j['state']=='trimmed']

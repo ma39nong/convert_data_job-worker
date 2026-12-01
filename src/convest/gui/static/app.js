@@ -62,13 +62,13 @@ const names = {
   waiting_space: "等待磁盘空间",
   archived_raw_only: "原包已备份 · 旧转换已归档",
   archive_only: "仅保留原包备份流程",
-  raw_integrity_check: "检查 A/B 原包完整性",
-  uploading_original_files: "C/D 原文件直传",
+  raw_integrity_check: "检查转换类别原包完整性",
+  uploading_original_files: "仅归档类别原文件直传",
   active: "累计中",
   sealed: "已封存",
   uploading: "上传中",
   waiting_batch: "等待新批次",
-  waiting_seal: "等待 A+B 达到设定条数封包",
+  waiting_seal: "等待所选转换类别达到设定条数封包",
   blocked: "受阻",
   transferring: "传输中",
   oss_prepare: "准备 OSS 中转",
@@ -173,16 +173,40 @@ function renderUploadPaths() {
     $(field).disabled = !t || t.auto_upload_paths;
     $(field).title = t?.auto_upload_paths
       ? "由项目、手型和场景自动生成；取消生成默认上传路径后可手动选择"
-      : "手动选择上传父目录，原包追加 A/B/C/D；LeRobot 与训练成品仅追加 A/B";
+      : "手动选择上传父目录，原包按上传类别追加目录；LeRobot 与训练成品按转换类别追加目录";
     const browseButton = document.querySelector(
       '[data-browse="' + field + '"]',
     );
     browseButton.disabled = !t;
     browseButton.title = t?.auto_upload_paths
       ? "可浏览服务器；选择目录后切换为手动路径"
-      : (field === "raw_root" ? "选择原包场景父目录（按 A/B/C/D 保存）" : "选择服务器上的场景父目录（内含 A / B）");
+      : (field === "raw_root" ? "选择原包场景父目录（按 A/B/C/D 保存）" : "选择服务器上的场景父目录（按转换类别保存）");
   });
   renderPreviews();
+}
+function categoryPolicies(t) {
+  return t?.group_policies || Object.fromEntries(["A","B","C","D"].map(g=>[g,{upload:true,convert:["A","B"].includes(g),delete_raw:t?.delete_raw ?? true}]));
+}
+function categoryScope(t) {
+  const group=(t?.source || "").replace(/\/+$/, "").split("/").pop();
+  return ["A","B","C","D"].includes(group) ? [group] : ["A","B","C","D"];
+}
+function selectedCategories(t,key) {
+  const p=categoryPolicies(t);
+  return categoryScope(t).filter(g=>p[g][key]);
+}
+function renderGroupPolicies() {
+  const t=current(), p=categoryPolicies(t);
+  document.querySelectorAll("[data-group]").forEach(el=>{
+    const g=el.dataset.group,k=el.dataset.option;
+    el.checked=Boolean(t && p[g][k]);
+    el.disabled=!t || (g==="C" && k==="convert") || (k==="delete_raw" && !p[g].upload);
+  });
+  const converts=selectedCategories(t,"convert"),uploads=selectedCategories(t,"upload");
+  $("batch-size-settings").hidden=!converts.length;
+  $("batch-count-label").textContent="累计上传条数（"+converts.join("+")+" 合计）";
+  $("conversion-batch-hint").textContent=converts.length ? converts.join("+")+" 合计达到设置条数后封包上传，也可点击“立即上传”。" : "当前未启用转换，仅按类别设置处理原始包。";
+  $("category-badge").textContent="原包 "+(uploads.join("/")||"不上传")+" · 转换 "+(converts.join("/")||"未启用");
 }
 function renderEditor() {
   const t = current();
@@ -198,6 +222,7 @@ function renderEditor() {
   $("enable-task").disabled = !t;
   $("enable-task").setAttribute("aria-checked", String(Boolean(t?.enabled)));
   $("remove-task").disabled = !t;
+  renderGroupPolicies();
   renderUploadPaths();
 }
 function renderTransitPreview() {
@@ -253,7 +278,7 @@ function renderPreviews() {
       ? "<strong>" +
         esc(t[field] || "请选择存储目录") +
         "</strong><br>" +
-        (field === "raw_root" ? ["A", "B", "C", "D"] : ["A", "B"])
+        selectedCategories(t,field === "raw_root" ? "upload" : "convert")
           .map((g, i, gs) => (i === gs.length - 1 ? "└ " : "├ ") + g + " / " + child)
           .join("<br>")
       : "添加任务后配置存储路径";
@@ -264,9 +289,11 @@ function renderPreviews() {
     ? "<strong>" +
       esc(source || "请选择本地读取目录") +
       "</strong><br>" +
-      (["A", "B"].includes(group)
-        ? "└ episode…"
-        : "├ A / episode…（备份与转换）<br>├ B / episode…（备份与转换）<br>├ C / episode…（仅原包备份）<br>└ D / episode…（仅原包备份）")
+      categoryScope(t).map((g,i,gs)=>{
+        const p=categoryPolicies(t)[g];
+        const actions=[p.upload?"备份":"",p.convert?"转换":"",p.delete_raw?"备份确认后删除原包":""].filter(Boolean);
+        return (i===gs.length-1?"└ ":"├ ")+(["A","B","C","D"].includes(group)?"":g+" / ")+"episode…（"+(actions.join("、")||"不处理")+"）";
+      }).join("<br>")
     : "添加任务后配置读取路径";
 }
 function renderTasks() {
@@ -496,7 +523,7 @@ function renderProgress() {
     uploads.every((u) => u.state === "completed")
   ) {
     if (batches.some((b) => b.state === "active"))
-      phase = "原包已完成备份，等待 A+B 达到设定条数封包，也可立即上传；继续监听新录制。";
+      phase = "原包已完成备份，等待所选转换类别达到设定条数封包，也可立即上传；继续监听新录制。";
     else if (training.length && training.every((j) => j.state === "uploaded"))
       phase = "已发现的录制与两版成品均已校验上传，继续监听新录制。";
   }
@@ -504,7 +531,7 @@ function renderProgress() {
   $("current-phase").textContent = phase;
   $("transfer-grid").innerHTML =
     transferCard(
-      "A/B/C/D 原始 " + (t?.input_format === "mcap" ? "MCAP" : "ROSbag") + " → 202",
+      (selectedCategories(s.processing_policy || t,"upload").join("/") || "未启用") + " 原始 " + ((s.processing_policy || t)?.input_format === "mcap" ? "MCAP" : "ROSbag") + " → 202",
       rawUpload,
       false,
       backed + " 包备份完成",
@@ -594,7 +621,7 @@ function renderProgress() {
   html += (s.raw_archives || [])
     .filter(visibleRecord("archive"))
     .map((j) => "<tr><td>原包备份 · " + esc(j.episode) + "</td><td>" + esc(j.route) +
-      "</td><td>" + (/[AB]$/.test(j.route) ? "A/B 保留转换流程" : "仅备份，不转换") +
+      "</td><td>" + (categoryPolicies(s.processing_policy || t)[j.route.slice(-1)]?.convert ? "保留转换流程" : "仅备份，不转换") +
       "</td><td>" + esc(({uploaded:"备份完成 · 本机暂保留",deleting:"正在释放原包",deleted:"备份完成 · 本机已释放"})[j.state] || label(j.state)) +
       "</td><td>" + esc(j.error || "—") + "</td></tr>").join("");
   html += training
@@ -637,9 +664,11 @@ function renderProgress() {
   );
   const limit = s.batch_policy?.size ?? t?.batch_group_size ?? 100;
   const sealing = batches.some((b) => b.group_id && b.group_ready === false);
+  const combined=(s.batch_policy?.groups || selectedCategories(t,"convert")).join("+");
+  $("batch-clock").hidden=!combined;
   $("batch-clock").textContent = sealing
-    ? "本轮 A+B 正在校验封包；通过后衔接两版处理"
-    : "本轮 A+B 已累计 " +
+    ? "本轮 "+combined+" 正在校验封包；通过后衔接两版处理"
+    : "本轮 "+combined+" 已累计 " +
       count +
       "/" + limit + " 条有效录制" +
       (count < limit ? " · 还差 " + (limit - count) + " 条" : " · 等待封包校验") +
@@ -927,21 +956,24 @@ function setupDestinationLayout() {
   window.addEventListener("resize", alignDestinationRows);
   alignDestinationRows();
 }
+function setupSettingsPanels() {
+  document.querySelectorAll("[data-panel-toggle]").forEach(button=>{
+    const body=document.getElementById(button.dataset.panelToggle);
+    button.setAttribute("aria-expanded",String(!body.hidden));
+    button.onclick=()=>{
+      body.hidden=!body.hidden;
+      button.setAttribute("aria-expanded",String(!body.hidden));
+    };
+  });
+}
 async function init() {
   try {
+    setupSettingsPanels();
     const b = await api("/api/bootstrap");
     token = b.token;
     snapshot = b.snapshot;
     draft = clone(snapshot.settings);
     selected = draft.tasks[0]?.id;
-    $("cleanup-enabled").checked = snapshot.cleanup?.policy.enabled ?? true;
-    $("cleanup-save").onclick = async () => {
-      try {
-        await api("/api/cleanup-policy", {enabled: $("cleanup-enabled").checked});
-        toast("设置已保存。开启时交付确认后立即释放大文件，历史任务也纳入检查。");
-        await refresh();
-      } catch (e) { toast(e.message, true); }
-    };
     for (const name of ["preview", "apply"]) $("cleanup-" + name).onclick = async () => {
       try {
         await api("/api/cleanup-" + name, {scope: "all-history"});
@@ -968,6 +1000,16 @@ async function init() {
         if (el.id === "training-port-select") check("training_server");
       };
     });
+    document.querySelectorAll("[data-group]").forEach(el=>{
+      el.oninput=()=>{
+        const t=current();if(!t)return;
+        t.group_policies=clone(categoryPolicies(t));
+        const p=t.group_policies[el.dataset.group];
+        p[el.dataset.option]=el.checked;
+        if(!p.upload)p.delete_raw=false;
+        renderGroupPolicies();mark();renderTasks();renderProgress();
+      };
+    });
     document.querySelectorAll("[data-task]").forEach(
       (el) =>
         (el.oninput = () => {
@@ -982,6 +1024,7 @@ async function init() {
           ) {
             generateUploadPaths(current());
           }
+          renderGroupPolicies();
           renderUploadPaths();
           mark();
           renderTasks();

@@ -6,7 +6,7 @@ import numpy as np
 import pyarrow as pa
 import pyarrow.parquet as pq
 from . import lerobot_v21 as base
-from convest.sources.robot_rosbag2 import modalities
+from convest.sources.robot_rosbag2 import modalities,availability_enabled
 
 DATA_PATH=base.DATA_PATH
 VIDEO_PATH=base.VIDEO_PATH
@@ -69,19 +69,20 @@ class VectorStats:
                 'std':np.sqrt(np.maximum(0,self.m2/self.count)).tolist(),'count':[self.count]}
 
 
-def sensor_accumulators(robot):
-    return {k:VectorStats() if s['kind']=='wrench' else ScalarStats() for k,s in modalities(robot).items()}
+def sensor_accumulators(robot,config=None):
+    return {k:VectorStats() if s['kind']=='wrench' else ScalarStats() for k,s in modalities(robot,config).items()}
 
 
 def stats_description(spec):
     return ('per-axis statistics over aligned frames' if spec['kind']=='wrench' else
             'global scalar over all recorded sample elements; broadcast over shape')
 
-def sensor_metadata(bag,contract):
+def sensor_metadata(bag,contract,config=None):
     result={}
-    for key in ('cam0_depth_info','cam0','cam1','cam2'):
-        topic=(contract['topics'][key]['topic'] if key=='cam0_depth_info' else
-               contract['topics'][key]['topic'].replace('image_raw','camera_info'))
+    robot='sharpa' if 'measured_left_hand' in contract['source_joint_names'] else 'wuji'
+    topics=[contract['topics'][key]['topic'].replace('image_raw','camera_info') for key in ('cam0','cam1','cam2')]
+    topics += [spec['topic'].replace('image_raw','camera_info') for spec in modalities(robot,config).values() if spec['kind']=='depth']
+    for topic in topics:
         if topic not in bag.topics:continue
         unique={}
         for t,msg in bag.records(topic):
@@ -103,8 +104,12 @@ def write_segment(root,bag,streams,aligned,bounds,ep_index,global_index,config,c
     # Preserve actual arm engagement for both robots; Sharpa hands have no status field.
     features['observation.arm_engaged']={'dtype':'float32','shape':[2],'names':['left_arm','right_arm']}
     stats['observation.arm_engaged']=base.array_stats(aligned.engaged[start:end,:2])
-    sensor_specs=modalities(config['robot']);acc=sensor_accumulators(config['robot'])
+    sensor_specs=modalities(config['robot'],config);acc=sensor_accumulators(config['robot'],config)
     provenance_names=sorted(aligned.source_indices)
+    sensor_names=sorted(sensor_specs)
+    if sensor_specs and availability_enabled(config):
+        features['audit.modality_available']={'dtype':'uint8','shape':[len(sensor_names)],'names':sensor_names,
+            'description':'1=recorded; 0=not collected, zero-filled; not a measurement'}
     for key in ('audit.sample_timestamp_ns','audit.receive_timestamp_ns'):
         features[key]={'dtype':'int64','shape':[len(provenance_names)],'names':provenance_names}
     features['audit.original_timestamp_ns']={'dtype':'int64','shape':[1],'names':None}
@@ -121,6 +126,8 @@ def write_segment(root,bag,streams,aligned,bounds,ep_index,global_index,config,c
                 series=streams[key];indices=aligned.source_indices[key][a:b]
                 values=[];last=None;cached=None
                 for i in indices:
+                    if getattr(series,'not_collected',False):
+                        values.append(series.values[0]);continue
                     if i<0:raise ValueError(f'Invalid retained modality index: {key}')
                     if i!=last:
                         cached=(np.asarray(series.values[i]) if spec['kind']=='wrench' else
@@ -136,6 +143,9 @@ def write_segment(root,bag,streams,aligned,bounds,ep_index,global_index,config,c
                 if key in features and features[key]!=feature:raise ValueError(f'Sensor shape changed: {key}')
                 features[key]=feature;acc[key].add(values)
                 table=table.append_column(key,nested_array(values))
+            if sensor_specs and availability_enabled(config):
+                available=np.array([not getattr(streams[k],'not_collected',False) for k in sensor_names],dtype=np.uint8)
+                table=table.append_column('audit.modality_available',nested_array(np.tile(available,(b-a,1))))
             timestamps=[];received=[]
             for key in provenance_names:
                 series=streams[key];idx=aligned.source_indices[key][a:b]
@@ -151,6 +161,6 @@ def write_segment(root,bag,streams,aligned,bounds,ep_index,global_index,config,c
     temporary.replace(file)
     for key,accumulator in acc.items():stats[key]=accumulator.result()
     # Source timestamps intentionally have no normalization stats.
-    episode['camera_calibration']=sensor_metadata(bag,contract)
-    episode['provenance_note']='sample/receive times are compact; zero marks unavailable historic command when inactive. original time chooses post-cut branch at each seam.'
+    episode['camera_calibration']=sensor_metadata(bag,contract,config)
+    episode['provenance_note']='sample/receive times are compact; zero marks unavailable historic command when inactive or an uncollected modality; audit.modality_available distinguishes zero fill from real zero measurements. original time chooses post-cut branch at each seam.'
     return episode

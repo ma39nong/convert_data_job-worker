@@ -56,8 +56,9 @@ def to_mcap(raw,robot='sharpa',standard=False,video=False,rvl=False):
                 name=f'/devices/rig/cameras/{role}/color/image_h264';kind=m.VIDEO
                 c=av.CodecContext.create('libx264','w');c.width=c.height=8;c.pix_fmt='yuv420p';c.time_base=__import__('fractions').Fraction(1,30)
                 c.options={'crf':'0','bf':'0','preset':'ultrafast','tune':'zerolatency','x264-params':'repeat-headers=1:annexb=1'};c.open();enc[tid]=c
-            elif rvl and name=='/cam0/depth/image_raw':
-                name='/devices/rig/cameras/head/depth/image_raw/compressedDepth';kind=m.COMPRESSED
+            elif rvl and name in ('/cam0/depth/image_raw','/cam1/depth/image_raw','/cam2/depth/image_raw'):
+                role={'/cam0/depth/image_raw':'head','/cam1/depth/image_raw':'wrist_right','/cam2/depth/image_raw':'wrist_left'}[name]
+                name=f'/devices/rig/cameras/{role}/depth/image_raw/compressedDepth';kind=m.COMPRESSED
             elif standard and kind.startswith('teleop_interfaces/'):
                 name='/recording'+name;kind='std_msgs/msg/String'
             elif standard:name='/devices/rig'+name
@@ -246,3 +247,139 @@ def test_rvl_reference_decoder_rejects_truncated_payload():
     _,image=decode_payload(struct.pack('<iffIII',0,0,0,8,8,0x88100000))
     np.testing.assert_array_equal(image,np.zeros((8,8),dtype=np.uint16))
     with pytest.raises(RvlError):decode_payload(b'truncated')
+
+
+def device_v2_fixture(raw, *, tactile=True):
+    """Model the recorder's explicit source provenance and four command streams."""
+    from mcap.reader import make_reader
+    from bag_worker.timestamps import make_typestore
+    original=yaml.safe_load((raw/'processing.yaml').read_text())['topic_map']
+    device_channels=[];counts=Counter();types={};registered={};schemas={}
+    with (raw/'data.mcap').open('rb') as src,(raw/'replacement').open('wb') as dst:
+        reader=make_reader(src);summary=reader.get_summary()
+        store=make_typestore([(s.name,s.data.decode(),'ros2msg') for s in summary.schemas.values()])
+        w=Writer(dst,compression=CompressionType.ZSTD,enable_crcs=True);w.start(profile='ros2')
+        for schema,ch,msg in reader.iter_messages(log_time_order=True):
+            old=original.get(ch.topic,ch.topic)
+            if not tactile and '/tactile/' in old:continue
+            outputs=[(ch.topic,msg.data,{'topic':ch.topic,'source_topic':old})]
+            if old=='/teleop/validated_arm_commands':
+                value=store.deserialize_cdr(msg.data,schema.name);outputs=[]
+                for side in ('left','right'):
+                    indices=[i for i,n in enumerate(value.name) if n.startswith(side+'_')]
+                    names=[value.name[i] for i in indices]
+                    new_names=[n.replace('fr3v2','fr3') for n in names]
+                    joint=store.types[schema.name](value.header,new_names,value.position[indices],np.array([],dtype=np.float64),np.array([],dtype=np.float64))
+                    name=f'/devices/fr3_{side}/action/command'
+                    outputs.append((name,store.serialize_cdr(joint,schema.name),{
+                        'topic':name,'source_topic':old,'command_group':side+'_arm',
+                        'command_semantics':'gateway_validated_target_not_measured_state',
+                        'unit':'rad','action_basis':'absolute','joint_names':new_names,
+                        'joint_name_mapping':dict(zip(names,new_names))}))
+            elif old in ('/sharpa/left/command','/sharpa/right/command'):
+                side=old.split('/')[2];value=store.deserialize_cdr(msg.data,schema.name)
+                value.name=[side+'_'+n for n in value.name]
+                outputs=[(ch.topic,store.serialize_cdr(value,schema.name),{
+                    'topic':ch.topic,'source_topic':'/openpi/executed_joint_targets',
+                    'command_group':side+'_hand','command_semantics':'sdk_submitted_target_not_measured_state',
+                    'unit':'rad','action_basis':'absolute','joint_names':value.name})]
+            for topic,payload,decl in outputs:
+                if topic not in registered:
+                    if schema.name not in schemas:schemas[schema.name]=w.register_schema(schema.name,schema.encoding,schema.data)
+                    registered[topic]=w.register_channel(topic,'cdr',schemas[schema.name]);types[topic]=schema.name
+                    device_channels.append(decl)
+                w.add_message(registered[topic],msg.log_time,bytes(payload),msg.publish_time);counts[topic]+=1
+        w.finish()
+    (raw/'replacement').replace(raw/'data.mcap')
+    (raw/'processing.yaml').unlink()
+    (raw/'devices.yaml').write_text(yaml.safe_dump({'devices':[{'channels':device_channels}]}))
+    doc=json.loads((raw/'episode.json').read_text());doc['assets']={'devices_ref':{'path':'devices.yaml','sha256':m.sha(raw/'devices.yaml')}}
+    # Compact recording keeps quality/execution inside episode.json.
+    doc['record_layout']='compact-v1';doc['quality']={'grade':'A','execution':{'outcome':'FINISHED'}}
+    (raw/'episode.json').write_text(json.dumps(doc))
+    meta=yaml.safe_load((raw/'metadata.yaml').read_text())['rosbag2_bagfile_information']
+    meta['message_count']=sum(counts.values());meta['topics_with_message_count']=[{'topic_metadata':{'name':k,'type':types[k],'serialization_format':'cdr'},'message_count':v} for k,v in counts.items()]
+    (raw/'metadata.yaml').write_text(yaml.safe_dump({'rosbag2_bagfile_information':meta}));seal_manifest(raw)
+    return raw
+
+
+def test_device_v2_named_actions_and_original_read_only(tmp_path,monkeypatch):
+    from convest.sources.robot_rosbag2 import Bag,read_streams
+    cfg=load_config(WORKSPACE/'configs/sharpa.yaml');contract=yaml.safe_load(Path(cfg['contract']).read_text())
+    legacy=make_conversion_bag(tmp_path/'legacy','sharpa')
+    with Bag(legacy,cfg['schema_dir']) as bag_:expected=read_streams(bag_,contract)
+    raw=device_v2_fixture(to_mcap(make_conversion_bag(tmp_path/'episode1','sharpa'),standard=True))
+    hashes={p.name:m.sha(p) for p in raw.iterdir()}
+    # Relative caller paths must also work (the first real package exposed this).
+    monkeypatch.chdir(tmp_path)
+    assert m.integrity(Path('episode1'))['messages']>0
+    with m.processing_view(raw,contract,cfg['schema_dir']) as view:
+        with Bag(view,cfg['schema_dir']) as bag_:actual=read_streams(bag_,contract)
+        for key in expected:np.testing.assert_array_equal(actual[key].times,expected[key].times)
+        for side in ('left','right'):
+            for part in ('arm','hand'):
+                key=f'action.{side}_{part}'
+                np.testing.assert_array_equal(actual[key].values,expected[key].values)
+    assert hashes=={p.name:m.sha(p) for p in raw.iterdir()}
+    devices=yaml.safe_load((raw/'devices.yaml').read_text())
+    arm=next(c for c in devices['devices'][0]['channels'] if c.get('command_group')=='left_arm')
+    arm['command_semantics']='software_target_before_gateway'
+    (raw/'devices.yaml').write_text(yaml.safe_dump(devices))
+    doc=json.loads((raw/'episode.json').read_text());doc['assets']['devices_ref']['sha256']=m.sha(raw/'devices.yaml')
+    (raw/'episode.json').write_text(json.dumps(doc));seal_manifest(raw)
+    with pytest.raises(ValueError,match='post-gateway'):m.mapping(raw,contract)
+
+
+def test_no_tactile_is_archiveable_but_cannot_expand_training_view(tmp_path):
+    cfg=load_config(WORKSPACE/'configs/sharpa.yaml');contract=yaml.safe_load(Path(cfg['contract']).read_text())
+    raw=device_v2_fixture(to_mcap(make_conversion_bag(tmp_path/'episode1','sharpa'),standard=True),tactile=False)
+    assert m.integrity(raw)['messages']>0
+    # Recording completion and execution outcome remain separate.
+    doc=json.loads((raw/'episode.json').read_text());doc['quality']={'grade':'C','execution':{'outcome':'FAILED','reason':'stale observation'}}
+    (raw/'episode.json').write_text(json.dumps(doc));seal_manifest(raw)
+    assert m.integrity(raw)['messages']>0
+    out=tmp_path/'should_not_expand'
+    with pytest.raises(ValueError,match='tactile'):m.normalize(raw,out,contract,cfg['schema_dir'])
+    assert not out.exists()
+    assert json.loads((raw/'episode.json').read_text())['quality']['execution']['outcome']=='FAILED'
+
+
+def test_archive_only_referenced_shared_version_not_growing_shared_tree(tmp_path):
+    from convest.gui.mcap_assets import archive_assets
+    raw=to_mcap(make_conversion_bag(tmp_path/'A/episode1','sharpa'),standard=True)
+    version='a'*64
+    shared=tmp_path/'_shared'/version;shared.mkdir(parents=True)
+    devices=shared/'devices.yaml';devices.write_text('devices: []\n')
+    unrelated=tmp_path/'_shared'/('b'*64);unrelated.mkdir();(unrelated/'devices.yaml').write_text('other version')
+    doc=json.loads((raw/'episode.json').read_text());doc['assets']={'devices_ref':{'path':f'../../_shared/{version}/devices.yaml','sha256':m.sha(devices)}}
+    (raw/'episode.json').write_text(json.dumps(doc));seal_manifest(raw)
+    entries=archive_assets(raw)
+    assert len(entries)==1 and Path(entries[0]['source'])==shared
+    assert entries[0]['relative']==f'../../_shared/{version}'
+    (unrelated/'new-file').write_text('unrelated newer data')
+    assert archive_assets(raw)==entries
+
+
+def test_compact_ab_without_tactile_backed_up_but_pending_input_not_deleted(gui_spec,tmp_path,monkeypatch):
+    import time
+    from convest.gui import raw_archive,mcap_assets
+    s=raw_archive_spec(gui_spec,tmp_path)
+    s['task'].update(input_format='mcap',delete_raw=True,raw_root=str(tmp_path/'remote/mcap/sharpa/scene'))
+    source=Path(s['task']['source'])/'A/episode9'
+    device_v2_fixture(to_mcap(make_conversion_bag(source,'sharpa'),standard=True),tactile=False)
+    # Preserve real relative shared layout in the backup.
+    version='c'*64;shared=source.parent.parent/'_shared'/version;shared.mkdir(parents=True)
+    (source/'devices.yaml').rename(shared/'devices.yaml')
+    doc=json.loads((source/'episode.json').read_text());doc['assets']['devices_ref']['path']=f'../../_shared/{version}/devices.yaml'
+    (source/'episode.json').write_text(json.dumps(doc));seal_manifest(source)
+    monkeypatch.setattr(raw_archive,'transfer',local_transfer);monkeypatch.setattr(raw_archive,'verify_backup',local_verify)
+    monkeypatch.setattr(mcap_assets,'transfer',local_transfer);monkeypatch.setattr(mcap_assets,'verify_backup',local_verify)
+    now=time.time_ns()
+    with capture_context(s['capture']) as cap,raw_archive.context(s) as q:
+        raw_archive.scan(s,q,cap,now);raw_archive.scan(s,q,cap,now+2*10**9)
+        row=q.get('sharpa-A','episode9');assert row['state']=='uploaded',row
+        raw_archive.scan(s,q,cap,now+4*10**9)
+        assert source.exists() and q.get('sharpa-A','episode9')['state']=='uploaded'
+    target=Path(s['task']['raw_root'])
+    assert (target/'A/episode9/episode.json').read_bytes()==(source/'episode.json').read_bytes()
+    assert (target/'_shared'/version/'devices.yaml').read_bytes()==(shared/'devices.yaml').read_bytes()

@@ -11,7 +11,7 @@ import yaml
 from convest.config import atomic_json
 from convest.formats.multimodal import sensor_accumulators, original_times, VectorStats, ScalarStats
 from convest.pipeline import load_records
-from convest.sources.robot_rosbag2 import Bag, modalities
+from convest.sources.robot_rosbag2 import Bag, modalities, availability_enabled
 from convest.sources.gello_rosbag2 import snapshot, discover
 from convest.audit import audit_recording, require
 
@@ -61,12 +61,13 @@ def verify_episode(root, info, episode, episode_stats, record, config, contract,
             streams, aligned = audit_recording(bag, contract, config, item)
             require(aligned.continuous, 'Source fails independent continuity audit')
             require(episode['source_start_ns'] == int(aligned.timeline[aligned.bounds[0]]) and episode['source_end_ns'] == int(aligned.timeline[aligned.bounds[1] - 1]), 'Exported bounds differ from independent source audit')
-        accumulated = sensor_accumulators(config['robot'])
+        accumulated = sensor_accumulators(config['robot'],config)
         vector_stats = {}
         offset = 0
         parquet = stack.enter_context(pq.ParquetFile(path))
         require(parquet.metadata.num_rows == length, 'Verification check failed: parquet.metadata.num_rows == length')
         checked_shapes = set()
+        episode_availability=None
         for batch in parquet.iter_batches(batch_size=8):
             table = pa.Table.from_batches([batch])
             count = len(table)
@@ -86,6 +87,26 @@ def verify_episode(root, info, episode, episode_stats, record, config, contract,
             require(set(table.column_names)=={k for k,v in info['features'].items() if v['dtype']!='video'}, 'Parquet columns differ from feature metadata')
             sample_times=values(table['audit.sample_timestamp_ns'],info['features']['audit.sample_timestamp_ns']['shape'])
             require(((sample_times==0)|(sample_times<=timeline[:,None])).all(), 'Audit contains a future sample')
+            sensor_names=sorted(modalities(config['robot'],config))
+            if availability_enabled(config) and sensor_names:
+                marker=info['features'].get('audit.modality_available')
+                require(marker is not None and marker['names']==sensor_names,'Missing or incorrect modality availability metadata')
+                availability=values(table['audit.modality_available'],[len(sensor_names)])
+                require(np.isin(availability,[0,1]).all(),'Invalid modality availability flag')
+                if episode_availability is None:episode_availability=availability[0].copy()
+                require((availability==episode_availability).all(),'Availability changes within an episode')
+                received_times=values(table['audit.receive_timestamp_ns'],info['features']['audit.receive_timestamp_ns']['shape'])
+                for col,name in enumerate(sensor_names):
+                    absent=availability[:,col]==0
+                    require(bool(absent[0])==(name in record['alignment'].get('not_collected_modalities',[])),'Availability differs from episode provenance')
+                    require((availability[:,col]==availability[0,col]).all(),'Availability must be episode-level')
+                    if compare_source:
+                        require(bool(availability[0,col])==(not getattr(streams[name],'not_collected',False)),'Availability differs from source')
+                    if absent.any():
+                        data=values(table[name],info['features'][name]['shape'])
+                        require((data[absent]==0).all(),'Uncollected modality contains nonzero data')
+                        idx=info['features']['audit.sample_timestamp_ns']['names'].index(name)
+                        require((sample_times[absent,idx]==0).all() and (received_times[absent,idx]==0).all(),'Zero fill claims acquisition timestamps')
             require((table['audit.original_timestamp_ns'].to_numpy()>=timeline).all(), 'Original grid predates compact grid')
             for key, feature in info['features'].items():
                 if feature['dtype'] == 'video':
@@ -112,9 +133,13 @@ def verify_episode(root, info, episode, episode_stats, record, config, contract,
                     if key in ('observation.state', 'action', 'observation.engaged', 'observation.arm_engaged'):
                         expected = {'observation.state': aligned.state, 'action': aligned.action, 'observation.engaged': aligned.engaged, 'observation.arm_engaged': aligned.engaged[:, :2]}[key][begin:begin + count]
                         np.testing.assert_array_equal(actual, expected)
-                    elif key in modalities(config['robot']):
-                        spec = modalities(config['robot'])[key]
+                    elif key in modalities(config['robot'],config):
+                        spec = modalities(config['robot'],config)[key]
                         s = streams[key]
+                        if getattr(s,'not_collected',False):
+                            np.testing.assert_array_equal(actual,np.zeros_like(actual))
+                            sensor_count+=count
+                            continue
                         chosen = s.indices(timeline)
                         last = None
                         cached = None
@@ -196,7 +221,8 @@ def verify(root, full_video=True, compare_source=False, raise_on_error=True):
             require(info['total_chunks']==(len(episodes)+999)//1000, 'Chunk count differs')
             require(info['robot_type']==f"dual_fr3_{config['robot']}", 'Robot type differs')
             require(('observation.engaged' in info['features'])==(config['robot']=='wuji'), 'Engagement schema differs')
-            require(all(k in info['features'] for k in modalities(config['robot'])), 'Required sensor feature missing')
+            require(all(k in info['features'] for k in modalities(config['robot'],config)), 'Required sensor feature missing')
+            require({k for k in info['features'] if k.startswith(('observation.depths.','observation.tactile.'))} == set(modalities(config['robot'],config)), 'Sensor features differ from selected conversion options')
             for key in ('timestamp','source_timestamp_ns','frame_index','index','episode_index','task_index',
                         'observation.arm_engaged','audit.original_timestamp_ns','audit.sample_timestamp_ns','audit.receive_timestamp_ns'):
                 require(key in info['features'],f'Required feature missing: {key}')

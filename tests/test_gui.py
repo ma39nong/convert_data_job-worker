@@ -419,8 +419,9 @@ def test_gui_cleanup_policy_and_scan_ownership(tmp_path, monkeypatch):
     manager=Manager()
     assert cleanup.policy(manager.root)=={'enabled':True}
     assert manager.cleanup_policy({'enabled':True,'keep_days':30})=={'enabled':True}
-    assert cleanup.validate({'enabled':False,'keep_days':7})=={'enabled':False}
-    for value in ({'enabled':'yes'},{'enabled':None},{}):
+    durable_json(manager.root/'cleanup-policy.json',{'enabled':False,'keep_days':7})
+    assert cleanup.policy(manager.root)=={'enabled':True}
+    for value in ({'enabled':False},{'enabled':'yes'},{'enabled':None},{}):
         with pytest.raises(ValueError):manager.cleanup_policy(value)
     run=manager.root/'runs/task-0123456789ab' / ('a'*20)
     run.mkdir(parents=True)
@@ -721,7 +722,7 @@ def test_automatic_cleanup_new_completion_does_not_wait_for_timer(gui_spec,tmp_p
     from convest.ingest.batches import durable_json
     s=gui_spec;s['root']=str(tmp_path/'gui/runs/task-0123456789ab'/('a'*20))
     root=Path(s['root']).parents[2]
-    durable_json(root/'cleanup-policy.json',{'enabled':True,'keep_days':365})
+    durable_json(root/'cleanup-policy.json',{'enabled':False,'keep_days':365})
     called=[]
     monkeypatch.setattr(cleanup,'sweep',lambda *a,**kw:called.append(True) or [])
     with capture_context(s['capture']),training.context(s['training']) as db:

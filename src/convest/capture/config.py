@@ -48,7 +48,7 @@ def load(path):
     for raw in cfg['routes']:
         robot, group = raw['robot'], raw['group']
         rid = f'{robot}-{group}'
-        if robot not in ('sharpa', 'wuji') or group not in ('A', 'B') or rid in ids:
+        if robot not in ('sharpa', 'wuji') or group not in ('A', 'B', 'D') or rid in ids:
             raise ValueError('Invalid or duplicate capture route')
         ids.add(rid)
         source = resolve(raw['source'])
@@ -56,15 +56,29 @@ def load(path):
         if conversion['robot'] != robot:
             raise ValueError('Conversion robot mismatch')
         conversion.update(source_root=source, repo_id=raw.get('repo_id', f'fr3_{robot}/capture_{group.lower()}'))
+        from convest.sources.robot_rosbag2 import CONVERSION_DEFAULTS,MISSING_POLICIES,conversion_options
+        options=raw.get('conversion_options',cfg.get('conversion_options',{}))
+        if not isinstance(options,dict) or set(options)-(set(CONVERSION_DEFAULTS)|set(MISSING_POLICIES)):raise ValueError('Invalid conversion_options')
+        conversion_options(options)
+        conversion.update(options)
         if cfg.get('input_format') not in (None,'rosbag','mcap'):raise ValueError('Invalid input_format')
         routes.append({'id': rid, 'robot': robot, 'group': group, 'source': source,
                        'conversion': conversion, 'history': history_policy(raw.get('initial_history', cfg.get('initial_history')))})
+        for flag in ('upload_raw','delete_raw_after_upload'):
+            if flag in raw:
+                if type(raw[flag]) is not bool:raise ValueError('Invalid '+flag)
+                routes[-1][flag]=raw[flag]
+        if raw.get('delete_raw_after_upload') and raw.get('upload_raw') is False:raise ValueError('Cannot delete unarchived source')
         if cfg.get('input_format'):routes[-1]['input_format']=cfg['input_format']
         if mode=='daily':
             routes[-1].update(output=str(Path(cfg['local_batch_root'])/robot/group),batch_hours=cfg['batch_hours'])
             if 'batch_name_format' in cfg:routes[-1]['batch_name_format']=cfg['batch_name_format']
         roots.append(Path(source))
-    if not routes:
+    if 'allow_archive_only' in cfg and type(cfg['allow_archive_only']) is not bool:raise ValueError('Invalid archive-only flag')
+    if 'group_policies' in cfg:
+        from convest.group_policies import policies
+        cfg['group_policies']=policies(cfg)
+    if not routes and not cfg.get('allow_archive_only',False):
         raise ValueError('No capture routes')
     for i, a in enumerate(roots):
         for b in roots[i+1:]:

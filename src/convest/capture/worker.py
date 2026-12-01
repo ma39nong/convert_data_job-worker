@@ -198,6 +198,10 @@ def scan(cfg, queue, now_ns=None, should_stop=lambda:False):
             queue.put(route['id'],bag.name,None,'waiting_input',error=f'{type(exc).__name__}: {exc}',
                       next_ns=time.time_ns()+cfg['retry_seconds']*10**9)
             continue
+        if proof.get('modality_rejection'):
+            queue.put(route['id'],bag.name,proof['content_identity'],'excluded',proof=proof,
+                      error=json.dumps(proof['modality_rejection'],ensure_ascii=False))
+            continue
         if should_stop():
             queue.put(route['id'],bag.name,None,'waiting_stable',error=None)
             break

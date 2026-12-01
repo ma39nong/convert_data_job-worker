@@ -1,8 +1,8 @@
-"""Independent ABCD raw backup. Conversion queues and fingerprints stay unchanged.
+"""Independent per-category raw backup and verified source retention.
 
-C/D never enter conversion. A/B successes are deleted by the existing capture
-uploader after safe batch commit; excluded A/B can release after verified backup.
-Failed/pending A/B remain available for conversion even when backup succeeds.
+Conversion-enabled categories retain pending/failed originals. Successful sources
+use the capture handoff; excluded sources require matching proof. Archive-only
+categories may release after durable verified backup, without content conversion.
 """
 from contextlib import contextmanager
 import fcntl
@@ -21,6 +21,7 @@ from convest.jobs import check_raw_ready
 from convest.capture.retention import check_remaining
 from convest.capture.transfer import ensure_real_path, manifest
 from .transport import transfer, verify_backup
+from convest.group_policies import policy,converts,source_groups
 
 
 def settings(spec):
@@ -41,10 +42,7 @@ def context(spec):
 
 
 def groups(spec):
-    source=Path(spec['task']['source'])
-    # A direct group selection remains scoped to that group. A scene selection
-    # continuously discovers C/D even if those directories are created later.
-    return {source.name:source} if source.name in ('A','B','C','D') else {g:source/g for g in 'ABCD'}
+    return source_groups(spec['task'])
 
 
 def progress(spec,group,episode,**kw):
@@ -55,6 +53,8 @@ def progress(spec,group,episode,**kw):
 
 def delete(spec,queue,row,remote_verified=False):
     proof=json.loads(row['proof']);source=Path(proof['source'])
+    intent=policy(spec['task'],proof['group'])
+    if not intent['upload'] or not intent['delete_raw']:raise ValueError('Category does not authorize source deletion')
     group=proof['group'];expected=groups(spec)[group]/row['episode']
     taskid=digest([settings(spec)['fingerprint'],row['route'],row['episode'],row['identity']])
     quarantine=source.parent/'.raw-archive-cleanup'/taskid
@@ -94,7 +94,9 @@ def delete(spec,queue,row,remote_verified=False):
 
 def release(spec,queue,capture,row,remote_verified=False):
     proof=json.loads(row['proof']);group=proof['group']
-    if group in ('A','B'):
+    intent=policy(spec['task'],group)
+    if not intent['upload']:return
+    if intent['convert']:
         saved=capture.db.execute('SELECT * FROM recordings WHERE route=? AND episode=?',
                                  (row['route'],row['episode'])).fetchone()
         if saved and saved['raw_deleted_ns']:
@@ -105,24 +107,24 @@ def release(spec,queue,capture,row,remote_verified=False):
             return
         job=capture.get(row['route'],row['episode'])
         if not job or job['state']!='excluded':
-            # Successful A/B use their existing handoff, ledger and raw-deletion
+            # Successful conversion categories use their existing handoff, ledger and raw-deletion
             # protocol. Never delete a pending/retry/failed conversion's input.
             return
         checked=json.loads(job['proof'] or '{}')
         if checked.get('snapshot')!=proof['snapshot'] or checked.get('files')!=proof['files']:
             raise ValueError('Excluded recording proof changed; retained')
-    if spec['task'].get('delete_raw',True):
+    if intent['delete_raw']:
         delete(spec,queue,row,remote_verified)
 
 
 def scan(spec,queue,capture,now_ns=None,should_stop=lambda:False):
     now=time.time_ns() if now_ns is None else now_ns
     cfg=spec['capture'];robot=spec['task']['robot'];candidates=[]
-    # The original A/B uploader may finish while this independent backup is
+    # The conversion uploader may finish while this independent backup is
     # hashing. Reconcile that journal instead of leaving a spurious retry for
     # a source which was already safely deleted by the original protocol.
     for row in queue.rows():
-        if row['route'].rsplit('-',1)[-1] not in ('A','B') or row['state'] in ('deleted','conflict'):continue
+        if not converts(spec['task'],row['route'].rsplit('-',1)[-1]) or row['state'] in ('deleted','conflict'):continue
         saved=capture.db.execute('SELECT * FROM recordings WHERE route=? AND episode=?',
                                  (row['route'],row['episode'])).fetchone()
         if not saved or not saved['raw_deleted_ns']:continue
@@ -132,6 +134,7 @@ def scan(spec,queue,capture,now_ns=None,should_stop=lambda:False):
                'snapshot':p['source_snapshot'],'deleted_ns':saved['raw_deleted_ns'],'deleted_by':'capture'}
         queue.put(row['route'],row['episode'],digest(p['raw_files']),'deleted',proof=proof,error=None,next_ns=0)
     for group,source in groups(spec).items():
+        if not policy(spec['task'],group)['upload']:continue
         try:ensure_real_path(source)
         except ValueError as exc:
             progress(spec,group,'',phase='retry',error=str(exc));continue
@@ -168,15 +171,15 @@ def scan(spec,queue,capture,now_ns=None,should_stop=lambda:False):
     old=queue.get(rid,bag.name)
     try:
         report=lambda phase,**kw:progress(spec,group,bag.name,phase=phase,**kw)
-        report('raw_integrity_check' if group in ('A','B') else 'uploading_original_files')
+        report('raw_integrity_check' if converts(spec['task'],group) else 'uploading_original_files')
         require_same(bag,snap)
-        # C/D are archive-only: no bag decoding, metadata/SQLite/topic counts,
+        # Archive-only categories skip content validation: no bag decoding, metadata/SQLite/topic counts,
         # required streams, idle detection or conversion-quality checks.
         from convest.mcap_input import require_format,is_mcap,lifecycle
         require_format(bag,spec['task'].get('input_format','rosbag'))
-        if is_mcap(bag):lifecycle(bag)  # lifecycle only for C/D, no payload decoding
-        ready=check_raw_ready(bag,report) if group in ('A','B') else None
-        if group in ('C','D') and (bag/'collection_state.json').exists():
+        if is_mcap(bag):lifecycle(bag)  # lifecycle only for archive-only categories, no payload decoding
+        ready=check_raw_ready(bag,report) if converts(spec['task'],group) else None
+        if not converts(spec['task'],group) and (bag/'collection_state.json').exists():
             state=json.loads((bag/'collection_state.json').read_text())
             if state.get('state')!='finalized' or state.get('finalized') is not True:
                 raise ValueError('录制尚未结束，等待后直接上传原文件')

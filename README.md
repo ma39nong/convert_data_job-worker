@@ -6,7 +6,127 @@
 原始 ROS2 bag → 输入完整性检查 → 静止段裁剪 → 30 Hz 对齐 → LeRobot v2.1 → 输出校验
 ```
 
-原始数据以只读方式访问。裁剪、转换和校验均可独立运行，也可通过可恢复的本地 job 串联执行。
+处理阶段原始数据以只读方式访问；采集端daily模式在服务器备份核验通过后释放本机原始副本。裁剪、转换和校验均可独立运行，也可通过可恢复的本地 job 串联执行。
+
+## 本分支：采集电脑本地处理与排队上传
+
+分支名：`Auto-convert-transfer-data`。本分支面向录制数据的采集电脑：发现本机新生成的 rosbag，确认录制完成并通过稳定性及完整性检查后，在本机清洗、转换和校验，最后将原始 rosbag 与通过校验的 LeRobot 数据加入上传队列，传到服务器对应目录。
+
+```text
+采集电脑录制 rosbag
+  → 录制完成与输入检查
+  → 本地静止段清洗
+  → 本地 LeRobot 转换与完整校验
+  → 持久上传队列
+  → 服务器原始 rosbag / LeRobot 对应目录
+```
+
+本分支已新增采集端入口 `python -m convest.capture.cli`，包含独立本地处理与上传队列、断线重试、文件续传和上传回读 SHA-256 校验。四路真实样例已完成端到端试验：Sharpa A36/B55、Wuji A995/B1003，共4,155帧，原始rosbag与LeRobot均已上传并通过校验。见 [采集端使用说明](docs/capture_transfer.md) 和 [真实验收记录](docs/capture_validation.json)。下文服务器自动接收器属于原有功能；采集端使用本节的新配置和命令。
+
+### 24小时常驻与存储释放（新模式）
+
+使用 `configs/capture.daily.yaml`：四路各自从首包成功加入起累计24小时，到期完整校验并封存成一套LeRobot后排队上传；没有新包时也会到期封存，重启不会重置计时。原始rosbag在每包本地清洗、转换、来源/输出校验及本地批次安全提交后立即优先上传，不等24小时。
+
+原始上传逐文件回读SHA-256、完成凭据及本机台账落盘后，自动删除工作机上对应原始包；未完成或校验不一致时保留。清洗中间包及单包数据集重复副本在本地不可变批次安全接收后释放。已上传LeRobot批次目前继续保留本机副本。
+
+包号、类别、内容身份、原始上传及删除时间、所属批次、批次截止时间和远端位置实时保存到 `outputs/capture-daily/state/recordings.csv`、`recordings.json` 与SQLite事件日志；上传器另在服务器 `data-lerobot/.capture-ledgers/` 下备份台账。单个原始包也有独立服务器完成凭据，断线/进程中断后可恢复。
+
+```bash
+# 检查配置；不会删除或上传。
+.venv/bin/python -m convest.capture.cli check-config --config configs/capture.daily.yaml
+
+# 安装/启动当前用户的常驻服务（工作机本地，不操作服务器服务）。
+.venv/bin/python scripts/install_capture_service.py --config configs/capture.daily.yaml --apply
+
+systemctl --user status capture-convert-transfer.service
+journalctl --user -u capture-convert-transfer.service -f
+```
+
+配置默认首次跳过已有历史包，持续接收之后新增的目录，不会因此回溯删除此前的样例。存储不足时暂停新转换并重试，不删除未确认备份的原始包。详见 [24小时模式说明](docs/capture_daily.md)。下面的 `capture.testing.yaml` 是上一轮按包成对上传的兼容试验模式，常驻使用上面的daily配置。
+
+### 启动与查询
+
+```bash
+# 只检查配置，不启动或上传。
+.venv/bin/python -m convest.capture.cli check-config --config configs/capture.testing.yaml
+
+# 本次四路样例试验；处理与上传完成后自动退出。
+.venv/bin/python -u -m convest.capture.cli run --config configs/capture.testing.yaml --until-idle
+
+# 查询本地处理队列及上传状态。
+.venv/bin/python -m convest.capture.cli status --config configs/capture.testing.yaml
+```
+
+持续接收新录制请复制 `configs/capture.example.yaml` 到自己的配置文件，修改输入、上传目标及独立的本地 `state_root` / `work_root` 后执行 `run`（不加 `--until-idle`）。不要同时启动两个使用同一状态目录的处理器；重复启动会被锁拒绝。已有试验正在运行时先查询状态，不要另开重复试验。
+
+### 部署到其他工作机：必须检查的输入和输出路径
+
+先复制24小时配置，再按实际电脑和服务器修改；下面的路径仅是当前试验示例，不能在其他工作机上直接照用。
+
+```bash
+cp configs/capture.daily.yaml configs/capture.local.yaml
+```
+
+| 配置字段 | 用途及修改要求 |
+| --- | --- |
+| `routes[].source` | 工作机录制 rosbag 的输入目录；四路分别填写，目录下直接放 `episode数字/`，不要填成某一个 episode。用 `robot` 和 `group` 明确对应 Sharpa/Wuji、A/B。 |
+| `remote_raw_root` | 原始 rosbag 的服务器目标根目录；程序自动追加 `{robot}/{group}/{episode}`，根目录不要再填写 `wuji/A` 等路由后缀。 |
+| `remote_dataset_root` | LeRobot 的服务器目标根目录；程序自动追加 `{robot}/{group}/{批次名}`。 |
+| `require_mount` | 工作机上实际的服务器挂载点，例如 `/home/user/company-remote-2`；两个远端根目录必须位于此挂载点内。未挂载时上传等待，不会把数据写入同名本地空目录。 |
+| `state_root` | 本机持久队列、处理台账和上传状态，例如 `outputs/capture-local/state`。 |
+| `work_root` | 本机清洗和转换临时目录，例如 `outputs/capture-local/work`。 |
+| `local_batch_root` | 本机24小时 LeRobot 批次目录，例如 `outputs/capture-local/batches`；不是服务器上传目标。 |
+
+三个本机目录必须分别位于工程的 `outputs/` 下，互不包含，也不能与输入或远端目录重叠。相对路径按工程根目录解析，与终端当前目录无关。
+
+当前上传方式使用**工作机已挂载的服务器文件系统**（例如SSHFS），不直接读取 `user@host:/path` 地址。先将服务器目录挂载到工作机，再填写挂载后的路径；服务器自身的 `/data/...` 路径不能直接当作工作机路径使用。服务器上的两个目标根目录需要预先存在且可写。
+
+首次部署时，`initial_history: {mode: none}` 会登记并跳过当时已有的包，仅接入之后出现的新包；若需要处理已有录制，应在首次启动前改为 `initial_history: {mode: all}`。`delete_raw_after_upload: true` 表示原包在服务器完整备份、校验和凭据落盘后自动从本机删除；希望保留本机原包则设为 `false`。
+
+修改完成后检查并使用**同一份配置**安装服务：
+
+```bash
+.venv/bin/python -m convest.capture.cli check-config --config configs/capture.local.yaml
+.venv/bin/python scripts/install_capture_service.py --config configs/capture.local.yaml --apply
+```
+
+已有服务运行时，先执行 `systemctl --user stop capture-convert-transfer.service`，等待当前处理和上传正常结束，再修改配置。相同配置继续使用原队列；更换输入、上传目标或历史接入策略等身份配置时，必须同时选择新的 `state_root`、`work_root`、`local_batch_root`，保留旧目录供查询和恢复。新队列不会继承旧队列的去重记录，先核对旧队列及目标数据，避免重复接入或同名冲突。
+
+#### 当前试验的输入路径
+
+| 路由 | 采集电脑 rosbag 存储目录 |
+| --- | --- |
+| Sharpa A | `/home/user/franka_teleop_data/bags/gello_sharpa_tactile/A` |
+| Sharpa B | `/home/user/franka_teleop_data/bags/gello_sharpa_tactile/B` |
+| Wuji A | `/home/user/franka_teleop_data/bags/gello_wuji/A` |
+| Wuji B | `/home/user/franka_teleop_data/bags/gello_wuji/B` |
+
+这四条路径作为当前开发试验输入；目录出现不等于录制完成，不能处理仍在写入的包。各路输入目录通过配置文件的 `routes[].source` 修改，支持在不同采集电脑上替换。
+
+#### 当前试验的服务器上传位置
+
+以下是采集电脑通过服务器挂载访问的目标路径：
+
+| 上传内容 | 试验目标根目录 |
+| --- | --- |
+| 原始 rosbag | `/home/user/company-remote-2/real/harvest-tomato/data/zmx-testing/origin-rosbag` |
+| 已通过本地校验的 LeRobot | `/home/user/company-remote-2/real/harvest-tomato/data/zmx-testing/data-lerobot` |
+
+两个根目录均按 `sharpa/A`、`sharpa/B`、`wuji/A`、`wuji/B` 分开保存。例如 Sharpa A 原始包上传到 `origin-rosbag/sharpa/A/`，其 LeRobot 上传到 `data-lerobot/sharpa/A/`；Wuji B 对应 `origin-rosbag/wuji/B/` 和 `data-lerobot/wuji/B/`。
+
+上传的 rosbag 是采集得到的原始包；清洗后的 rosbag 属于本地处理中间产物，不代替原始包。上传目标根目录分别通过 `remote_raw_root` 和 `remote_dataset_root` 配置，路由由各项 `robot` / `group` 决定；本次 `zmx-testing` 路径没有写死在程序中。这些路径是本机挂载路径，服务器原生路径或其他传输连接参数需在选定传输方式时另行配置。
+
+24小时批次命名为 `最小来源包号_最大来源包号_data_lerobot`（例如 `23_50_data_lerobot`），允许缺号，实际来源见台账。四路各自从首包成功加入起计时，不是每天固定零点上传。传输先写目标路由下的 `.uploading/<任务ID>/`，全部文件清单、大小和回读SHA-256通过后，才在同一文件系统内重命名为正式批次目录。下游只读取 `*_data_lerobot` 正式目录，忽略 `.uploading`、`.capture-transfer`、`.capture-ledgers` 等内部目录，避免读取上传中的数据。原始rosbag也使用暂存后发布机制。
+
+### 运行边界
+
+- `main` 用于服务器侧处理，本分支用于采集电脑侧处理；两者独立部署。安装工作机服务不操作服务器生产服务、配置、队列或 NVMe 挂载，服务器是否运行由服务器自身维护状态决定。
+- 本地处理和上传分别记录状态。上传队列应支持重启恢复、失败重试和去重；传输中断不能要求重新清洗、转换已经验证完成的数据。
+- 本地沿用现有输入检查、裁剪规则、转换与来源及输出校验，不为上传提速降低质量门槛。未通过校验的输出不能作为合格 LeRobot 上传。
+- 上传完成需核验内容完整性，再标记成功；未完成的传输不能作为已就绪数据暴露。原始 rosbag 和 LeRobot 的上传状态分别记录，并关联同一来源。
+- 单包兼容试验模式保留本机原始与中间文件；当前推荐的daily模式执行原始备份后释放、24小时批次封存上传及台账存底。历史接入通过 `initial_history` 配置，传输使用已挂载的服务器目录。
+
+默认按图像/深度/触觉图像的 Header 拍摄或采样时间判断裁剪归属，静止区间和质量阈值保持原规则。已成功的 LeRobot 不重转；仅对 Wuji 因内部对齐缺口被排除的包定向补缺。升级保持原队列、批次计时及暂停状态，详见 [拍摄时间修复与历史数据补缺](docs/capture_time_upgrade.md)。
 
 默认按图像/深度/触觉图像的 Header 拍摄或采样时间判断裁剪归属，静止区间和质量阈值保持原规则。已成功的 LeRobot 不重转；仅对 Wuji 因内部对齐缺口被排除的包定向补缺。升级保持原队列、批次计时及暂停状态，详见 [拍摄时间修复与历史数据补缺](docs/capture_time_upgrade.md)。
 
@@ -28,8 +148,8 @@
 需要 Python 3.11+。转换不依赖 ROS 安装；生成预览另需 PATH 中可用的 `ffmpeg` 和 `ffprobe`。
 
 ```bash
-git clone https://github.com/ma39nong/convert_data_job-worker.git
-cd convert_data_job-worker
+git clone --branch Auto-convert-transfer-data ssh://git@gitlab.litchibot.top:2222/fruit-infra/data-auto-processing.git
+cd data-auto-processing
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -e '.[conversion,preview]'
@@ -411,7 +531,7 @@ PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python -m pytest -q
 
 深度和触觉可以保留在数据集中，由训练适配明确选择三路 RGB、实测关节位置、动作和任务文本。额外列不会自动变成模型输入；标准 LeRobot loader 仍可能读取这些列，因此存储完整性和读取性能是不同问题。
 
-Wuji 的 108D 原始状态和 54D 动作可使用现有 Wuji 适配。Sharpa 的原始状态为 116D 位置/速度，动作为 58D 的“左臂、右臂、左手、右手”，不能直接套用只接受物理顺序 58D 状态的旧训练配置。`tomato-openpi` 的独立配置 `training_configs.experiments.tomato_sharpa.multimodal_rgb.tomato_fr3_sharpa_lora_v1`（或 `fullft_v1`）先严格核对字段名称，选取位置并重排为“左臂、左手、右臂、右手”；三路相机保持 cam0 外部、cam2 左腕、cam1 右腕。原有 58D baseline 不变。
+Wuji 的 108D 原始状态和 54D 动作可使用现有 Wuji 适配。Sharpa 的原始状态为 116D 位置/速度，动作为 58D 的“左臂、右臂、左手、右手”，不能直接套用只接受物理顺序 58D 状态的旧训练配置。`tomato-openpi` （https://gitlab.litchibot.top/fruit-train/tomato-openpi.git）的独立配置 `training_configs.experiments.tomato_sharpa.multimodal_rgb.tomato_fr3_sharpa_lora_v1`（或 `fullft_v1`）先严格核对字段名称，选取位置并重排为“左臂、左手、右臂、右手”；三路相机保持 cam0 外部、cam2 左腕、cam1 右腕。原有 58D baseline 不变。
 
 训练应指向一套固定、已封存的批次，重新计算与该批数据、适配和 horizon 绑定的统计。该训练适配属于独立训练工程，不是接收器依赖。实际来源、归一化和 JAX 数据输入验证摘要见 [集成验证记录](docs/integration_validation.json)；记录只证明数据链路已验证，不代表训练或实机效果已验证。
 
@@ -421,4 +541,4 @@ Wuji 的 108D 原始状态和 54D 动作可使用现有 Wuji 适配。Sharpa 的
 python scripts/check_rgb_source.py --dataset /path/to/dataset --output outputs/new_rgb_report.json
 ```
 
-该抽查报告 MAE/PSNR，不新增质量门槛，也不将有损 RGB 宣称为逐像素无损。清洗与 30 Hz 对齐本来就会删除等待段、丢弃未选中的高频消息或重复低频图像；LeRobot 不是所有 ROS 话题的逐消息备份，原始 rosbag 始终保留。执行来源比较需要当时的清洗包仍可访问；自动接收器在删除中间包前完成比较并归档结果。
+该抽查报告 MAE/PSNR，不新增质量门槛，也不将有损 RGB 宣称为逐像素无损。清洗与 30 Hz 对齐本来就会删除等待段、丢弃未选中的高频消息或重复低频图像；LeRobot 不是所有 ROS 话题的逐消息备份，原始 rosbag 的服务器备份保留；采集端daily模式在备份核验后释放本机副本。执行来源比较需要当时的清洗包仍可访问；自动接收器在删除中间包前完成比较并归档结果。

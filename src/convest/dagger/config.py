@@ -1,0 +1,82 @@
+"""Independent DAgger settings. No legacy queue, deletion or speedup settings are inherited."""
+from copy import deepcopy
+import math
+import os
+from pathlib import Path
+import sys
+from convest.config import WORKSPACE,digest
+from convest.gui.config import path
+from convest.gui.transport import endpoint
+from .common import write_json,recipe,digest as file_digest
+
+ROOT=Path(os.environ.get('DAGGER_UI_ROOT',str(WORKSPACE/'outputs/dagger-ui'))).expanduser().absolute()
+DATA='/data/data-demo/real/tomato/data'
+TRAIN='/mnt/data/train_platform/datasets/tomato_sharpa'
+
+
+def defaults():
+    roi_python=Path.home()/'sharpa-pi05/.venv/bin/python'
+    return dict(schema_version=1,source='',local_output=str(ROOT/'datasets'),
+      data_server=dict(host='192.168.10.202',user='user',port=22),
+      training_server=dict(host='28',user='mengxiang',port=28),
+      raw_root=DATA+'/mcap/sharpa/full-block-more/dagger-data-early',
+      lerobot_root=DATA+'/lerobot/sharpa/full-block-more/dagger-data-early',
+      normal_root=TRAIN+'/normal/full-block-more/dagger/dagger-data-early',
+      speedup_root=TRAIN+'/speedup/full-block-more/dagger/dagger-data-early',
+      batch_size=20,purposes=['BC','RECAP'],image_mode='three',prompt_mode='stage',
+      upload_raw=True,upload_202=True,upload_28=True,follow_trim_s=.3,pre_takeover_s=1.,
+      poll_seconds=3,stable_seconds=5,enrich_missing=False,round=1,scenario_tag='ID',operator_id='',
+      success_criteria='',max_duration_s=120,
+      roi=dict(locator=str(Path.home()/'sharpa-pi05/.deployment/crop_locator'),norm_stats='',
+          python=str(roi_python) if roi_python.exists() else sys.executable,
+          profile='in_hand119_right_truss_v1',device='cpu'))
+
+
+def validate(value):
+    if not isinstance(value,dict) or set(value)!=set(defaults()):raise ValueError('DAgger 设置格式无效')
+    cfg=deepcopy(value)
+    if cfg['schema_version']!=1:raise ValueError('设置版本无效')
+    for name in ('data_server','training_server'):cfg[name]=endpoint(cfg[name])
+    for name in ('local_output','raw_root','lerobot_root','normal_root','speedup_root'):cfg[name]=path(cfg[name])
+    cfg['source']=path(cfg['source']) if cfg['source'] else ''
+    if cfg['source']:
+        source=Path(cfg['source']).resolve();output=Path(cfg['local_output']).resolve()
+        if source.is_relative_to(output) or output.is_relative_to(source):raise ValueError('本地成品目录不能与原始录制目录重叠')
+    if Path(cfg['raw_root']).is_relative_to(Path(cfg['lerobot_root'])) or Path(cfg['lerobot_root']).is_relative_to(Path(cfg['raw_root'])):
+        raise ValueError('202 原包目录和 LeRobot 目录不能重叠')
+    if type(cfg['batch_size']) is not int or not 1<=cfg['batch_size']<=1000000:raise ValueError('批次条数必须为正整数')
+    if not isinstance(cfg['purposes'],list) or not cfg['purposes'] or len(set(cfg['purposes']))!=len(cfg['purposes']) or set(cfg['purposes'])-{'BC','RECAP'}:
+        raise ValueError('至少选择 BC 或 RECAP 一种用途')
+    if cfg['image_mode'] not in ('three','four') or cfg['prompt_mode'] not in ('stage','goal','recorded'):
+        raise ValueError('图像路数或 Prompt 模式无效')
+    for name in ('upload_raw','upload_202','upload_28','enrich_missing'):
+        if type(cfg[name]) is not bool:raise ValueError('开关必须为勾选值')
+    for name in ('follow_trim_s','pre_takeover_s','poll_seconds','stable_seconds'):
+        n=cfg[name]
+        if isinstance(n,bool) or not isinstance(n,(int,float)) or not math.isfinite(n) or n<0:raise ValueError('切分或扫描时长无效')
+    if cfg['poll_seconds']<.05:raise ValueError('扫描周期至少0.05秒')
+    if type(cfg['round']) is not int or cfg['round']<0 or cfg['scenario_tag'] not in ('ID','OOD','replay'):raise ValueError('采集轮次或场景标签无效')
+    if not isinstance(cfg['operator_id'],str) or not isinstance(cfg['success_criteria'],str):raise ValueError('任务说明无效')
+    if cfg['enrich_missing'] and (not cfg['success_criteria'].strip() or not isinstance(cfg['max_duration_s'],(float,int)) or isinstance(cfg['max_duration_s'],bool) or not math.isfinite(cfg['max_duration_s']) or cfg['max_duration_s']<=0):
+        raise ValueError('补齐标注前请确认真实成功标准和最长任务时长')
+    roi=cfg['roi']
+    if not isinstance(roi,dict) or set(roi)!=set(defaults()['roi']):raise ValueError('ROI 设置无效')
+    for name in ('locator','norm_stats','python'):
+        roi[name]=path(roi[name]) if roi[name] else ''
+    if roi['profile'] not in ('in_hand119_right_truss_v1','old100_r11') or roi['device'] not in ('cpu','cuda'):raise ValueError('ROI 模式或设备无效')
+    return cfg
+
+
+def identity(cfg):
+    # The batch size can change prospectively without reconverting old episodes.
+    settings={k:v for k,v in cfg.items() if k not in ('batch_size','poll_seconds','stable_seconds')}
+    norm=Path(cfg['roi']['norm_stats']) if cfg['roi']['norm_stats'] else None
+    return digest(dict(settings=settings,recipe=recipe(),norm_stats_sha256=file_digest(norm) if cfg['image_mode']=='four' and norm and norm.is_file() else None))[:20]
+
+
+def load(root=ROOT):
+    file=Path(root)/'settings.json'
+    if file.exists():
+        import json
+        return validate(json.loads(file.read_text()))
+    return defaults()

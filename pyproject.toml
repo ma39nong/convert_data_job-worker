@@ -13,6 +13,7 @@ dependencies = ["numpy>=1.24", "PyYAML>=6.0", "rosbags>=0.11.5,<0.12", "mcap>=1.
 test = ["pytest>=8"]
 conversion = ["pyarrow==19.0.1", "av==14.2.0"]
 training = ["pyarrow==19.0.1", "av==14.2.0", "scipy>=1.13,<2", "numba>=0.60,<1"]
+dagger = ["pyarrow>=19,<27", "av>=14,<18", "mcap-ros2-support>=0.5,<1"]
 preview = ["opencv-python-headless>=4.8"]
 
 [project.scripts]
@@ -29,4 +30,5 @@ pythonpath = ["src"]
 testpaths = ["tests"]
 
 [tool.setuptools.package-data]
+"convest.dagger" = ["static/*.html", "static/*.css", "static/*.js", "LICENSE", "NOTICE"]
 "convest.gui" = ["static/*.html", "static/*.css", "static/*.js", "static/*.png"]

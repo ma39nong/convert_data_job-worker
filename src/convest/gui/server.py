@@ -18,13 +18,19 @@ class Server(ThreadingHTTPServer):
     daemon_threads=True
     def __init__(self,address):
         self.cleanup_stopped=threading.Event()
-        self.manager=Manager();self.token=secrets.token_urlsafe(32)
+        self.manager=Manager();self._dagger=None;self.token=secrets.token_urlsafe(32)
         super().__init__(address,Handler)
         def tick():
             while not self.cleanup_stopped.wait(60):
                 try:self.manager.cleanup_tick()
                 except Exception:pass  # failed scans retain their persistent report
         threading.Thread(target=tick,daemon=True).start()
+    @property
+    def dagger(self):
+        if self._dagger is None:
+            from convest.dagger.manager import Manager as DaggerManager
+            self._dagger=DaggerManager()
+        return self._dagger
     def server_close(self):
         self.cleanup_stopped.set()
         super().server_close()
@@ -47,6 +53,15 @@ class Handler(BaseHTTPRequestHandler):
             if route.path=='/api/bootstrap':return self.send({'app':'convert-data-workflow','token':self.server.token,'snapshot':self.server.manager.snapshot()})
             if route.path=='/api/status':return self.send(self.server.manager.snapshot())
             if route.path=='/api/logs':return self.send({'text':self.server.manager.logs(query.get('task',[''])[0])})
+            if route.path=='/api/dagger/bootstrap':return self.send({'token':self.server.token,'snapshot':self.server.dagger.snapshot()})
+            if route.path=='/api/dagger/status':return self.send(self.server.dagger.snapshot())
+            if route.path=='/api/dagger/logs':return self.send({'text':self.server.dagger.logs()})
+            if route.path=='/api/dagger/preview':return self.send(self.server.dagger.preview(query['item'][0],query['purpose'][0]))
+            if route.path=='/api/dagger/video':return self.stream_video(self.server.dagger.video(query['item'][0],query['purpose'][0],query['key'][0]))
+            if route.path in ('/dagger','/dagger/','/dagger/app.js','/dagger/style.css'):
+                file=Path(__file__).parents[1]/'dagger/static'/({'/dagger':'index.html','/dagger/':'index.html'}.get(route.path,route.path.rsplit('/',1)[-1]))
+                mime={'html':'text/html','js':'text/javascript','css':'text/css'}[file.suffix[1:]]+'; charset=utf-8'
+                return self.send(file.read_bytes(),mime=mime)
             files={'/':'index.html','/app.js':'app.js','/style.css':'style.css','/brand-logo.png':'brand-logo.png'}
             if route.path in files:
                 file=STATIC/files[route.path]
@@ -55,6 +70,26 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(file.read_bytes(),mime=mime)
             return self.send({'error':'Not found'},404)
         except Exception as e:self.send({'error':str(e)},400)
+    def stream_video(self,path):
+        size=path.stat().st_size;start=0;end=size-1;status=200
+        if self.headers.get('Range'):
+            import re
+            match=re.fullmatch(r'bytes=(\d+)-(\d*)',self.headers['Range'])
+            if not match:return self.send({'error':'Invalid range'},416)
+            start=int(match[1]);end=min(int(match[2]) if match[2] else end,end);status=206
+            if start>end:return self.send({'error':'Invalid range'},416)
+        self.send_response(status);self.send_header('Content-Type','video/mp4')
+        self.send_header('Accept-Ranges','bytes');self.send_header('Content-Length',str(end-start+1))
+        if status==206:self.send_header('Content-Range',f'bytes {start}-{end}/{size}')
+        self.end_headers()
+        with path.open('rb') as source:
+            source.seek(start);remaining=end-start+1
+            while remaining:
+                data=source.read(min(1024*1024,remaining))
+                if not data:break
+                try:self.wfile.write(data)
+                except (BrokenPipeError,ConnectionResetError):break
+                remaining-=len(data)
     def do_POST(self):
         if not self.host_ok() or self.headers.get('X-Workflow-Token')!=self.server.token:
             return self.send({'error':'请求校验失败，请刷新界面'},403)
@@ -65,6 +100,16 @@ class Handler(BaseHTTPRequestHandler):
             length=int(self.headers.get('Content-Length','0'))
             if not 0<length<=512000:raise ValueError('请求大小无效')
             body=json.loads(self.rfile.read(length));route=urlsplit(self.path).path;m=self.server.manager
+            if route.startswith('/api/dagger/'):
+                action=route.rsplit('/',1)[-1];d=self.server.dagger
+                if action=='save':return self.send(d.save(body))
+                if action in ('start','stop','flush','retry'):return self.send(getattr(d,action)())
+                if action=='browse':
+                    if body.get('server'):return self.send(call(endpoint(body['server']),{'operation':'list','path':body.get('path','')},timeout=20))
+                    p=Path(body.get('path') or str(Path.home())).expanduser().resolve(strict=True)
+                    if not p.is_dir():p=p.parent
+                    entries=[{'name':c.name,'path':str(c),'directory':c.is_dir()} for c in sorted(p.iterdir()) if not c.is_symlink() and (c.is_dir() or body.get('files'))]
+                    return self.send({'path':str(p),'parent':str(p.parent),'entries':entries[:1000]})
             if route=='/api/save':return self.send({'settings':m.save(body)})
             if route=='/api/start':return self.send(m.start(body.get('task')))
             if route=='/api/stop':return self.send(m.stop(body.get('task')))

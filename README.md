@@ -873,3 +873,8 @@ python scripts/check_rgb_source.py --dataset /path/to/dataset --output outputs/n
 本机浏览器打开 `http://127.0.0.1:8765`。可配置多任务、本机 A/B 输入、202 原包与完整 LeRobot 目录、28 normal/speedup 独立目录；支持 SSH 文件夹浏览、新建场景自动带 A/B、保存、开始、正常停止、断点续传与实时日志。采用 A+B 按设定条数封包（默认100），支持确认后立即上传，保留既有清洗阈值及 Sharpa 116/58、Wuji 108/54，不自动训练。
 
 默认创建空测试输入，不自动启动任务。新 GUI 配置和队列独立放在 `outputs/gui/`，不接管旧队列或迁移旧结果。目录、用户和端口都可编辑。安装与旧服务接管、路径层级、正常停止行为和验收边界见 [GUI 使用文档](docs/gui.md)。
+
+
+## Franka–Sharpa DAgger 工作台
+
+DAgger 原包归档、粗阶段标注、BC/RECAP 转换和 normal 自动上传使用独立界面，参见 [DAgger 使用说明](docs/dagger-ui.md)。默认入口 `http://127.0.0.1:8770/dagger`；三路/四路、20条封批阈值及目标路径均可在界面选择。

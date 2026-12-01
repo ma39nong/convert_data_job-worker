@@ -1,0 +1,9 @@
+DAgger metadata, segmentation, validation and export were adapted from the user's
+franka3-sharpa-pi05 repository, franka-sharpa-dagger at fca61d8.
+Causal ROI modules (crop_vendor, crop_recovery, crop_selector, in_hand_crop and
+interaction_crop) were adapted from that repository's reviewed deployment ROI
+implementation, originally based on tomato-openpi causal RGB locator primitives.
+These adapted modules retain the Apache License 2.0 supplied by the source
+repository; see LICENSE. Model weights are not included.
+The coarse-stage publication vocabulary and fields follow the user's
+convert_data_job-worker subtasks-data-convert delivery.py format at 93fd227.

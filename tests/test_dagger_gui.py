@@ -1,0 +1,55 @@
+import json
+from pathlib import Path
+import threading
+import time
+import urllib.request
+import urllib.error
+import pytest
+from convest.gui.server import Server
+from convest.dagger import config
+from convest.dagger.manager import Manager
+
+
+def test_http_token_separate_state_and_static(tmp_path,monkeypatch):
+    from convest.gui import config as ordinary
+    monkeypatch.setattr(config,'ROOT',tmp_path/'dagger');monkeypatch.setattr(ordinary,'ROOT',tmp_path/'ordinary')
+    server=Server(('127.0.0.1',0));thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
+    url=f'http://127.0.0.1:{server.server_port}'
+    def get(path):
+        with urllib.request.urlopen(url+path) as r:return r.read()
+    try:
+        ordinary_before=(tmp_path/'ordinary/settings.json').read_bytes()
+        boot=json.loads(get('/api/dagger/bootstrap'));assert boot['snapshot']['settings']['batch_size']==20
+        assert 'DAgger'.encode() in get('/dagger');assert b'normal_root' in get('/dagger/app.js') or b'fields' in get('/dagger/app.js')
+        assert b'normal' in get('/dagger/style.css') or b'dialog' in get('/dagger/style.css')
+        req=urllib.request.Request(url+'/api/dagger/start',data=b'{}',headers={'Content-Type':'application/json'})
+        with pytest.raises(urllib.error.HTTPError) as e:urllib.request.urlopen(req)
+        assert e.value.code==403
+        cfg=boot['snapshot']['settings'];cfg.update(source=str(tmp_path/'input'),local_output=str(tmp_path/'data'),upload_raw=False,upload_202=False,upload_28=False)
+        (tmp_path/'input').mkdir()
+        req=urllib.request.Request(url+'/api/dagger/save',data=json.dumps(cfg).encode(),headers={'Content-Type':'application/json','X-Workflow-Token':boot['token']})
+        assert json.loads(urllib.request.urlopen(req).read())['settings']['source']==str(tmp_path/'input')
+        assert (tmp_path/'dagger/settings.json').is_file();assert (tmp_path/'ordinary/settings.json').read_bytes()==ordinary_before
+        req=urllib.request.Request(url+'/api/dagger/start',data=b'{}',headers={'X-Workflow-Token':boot['token'],'Origin':'http://evil.invalid'})
+        with pytest.raises(urllib.error.HTTPError) as e:urllib.request.urlopen(req)
+        assert e.value.code==403
+    finally:server.shutdown();server.server_close();thread.join()
+
+
+def test_worker_gui_control_start_stop_resume_and_config_lock(tmp_path):
+    m=Manager(tmp_path/'ui');cfg=m.settings.copy();cfg.update(source=str(tmp_path/'input'),local_output=str(tmp_path/'output'),upload_raw=False,upload_202=False,upload_28=False,poll_seconds=.1)
+    Path(cfg['source']).mkdir();m.save(cfg)
+    try:
+        m.start()
+        deadline=time.monotonic()+8
+        while m.status()['state']=='starting' and time.monotonic()<deadline:time.sleep(.05)
+        assert m.status()['state']=='running',m.logs()
+        with pytest.raises(ValueError):m.save(cfg)
+        m.flush();m.stop();m.child.wait(timeout=8);assert m.status()['state']=='stopped'
+        m.retry()
+        deadline=time.monotonic()+8
+        while m.status()['state']=='starting' and time.monotonic()<deadline:time.sleep(.05)
+        assert m.status()['state']=='running',m.logs()
+    finally:
+        m.stop()
+        if m.child:m.child.wait(timeout=8)

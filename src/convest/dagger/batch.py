@@ -30,7 +30,7 @@ def verify_package(root):
         if n!=ep['length'] or not np.array_equal(table['frame_index'].to_numpy(),np.arange(n)):raise ValueError('数据帧号不连续')
         if not np.array_equal(table['index'].to_numpy(),np.arange(offset,offset+n)):raise ValueError('全局帧号不连续')
         if not np.all(table['episode_index'].to_numpy()==index):raise ValueError('轨迹编号不一致')
-        if not np.allclose(table['timestamp'].to_numpy(),np.arange(n)/30,atol=1e-5):raise ValueError('策略时间轴被压缩或变速')
+        if not np.allclose(table['timestamp'].to_numpy(),np.arange(n)/30,atol=1e-5):raise ValueError('输出时间轴不是连续30Hz')
         if not {'coarse_stage_index','dagger.action_mask','dagger.max_horizon'}.issubset(table.column_names):raise ValueError('缺少粗阶段或动作窗口监督约定')
         for key,feature in info['features'].items():
             if feature['dtype']!='video':continue
@@ -74,7 +74,7 @@ def merge(packages,output,*,batch_id,purpose,group,image_mode):
             dest=temporary/info['video_path'].format(**args,video_key=key);dest.parent.mkdir(parents=True,exist_ok=True)
             shutil.copyfile(package/f'videos/chunk-000/{key}/episode_000000.mp4',dest)
         entry=json.loads((package/'meta/episodes.jsonl').read_text());entry.update(episode_index=index)
-        # Every source preserves its original, uncompressed timestamps, masks,
+        # Every source preserves its source timestamp mapping, masks,
         # coarse segment numbers and excluded ranges across reindexing.
         entry['source_recording_id']=entry['source_episode_uid'];episodes.append(entry)
         stat=json.loads((package/'meta/episodes_stats.jsonl').read_text());stat['episode_index']=index
@@ -87,7 +87,7 @@ def merge(packages,output,*,batch_id,purpose,group,image_mode):
         annotations['source']['episode_index']=index
         relative=f'annotations/subtasks/coarse/episode_{index:06d}.json'
         write_json(temporary/relative,annotations)
-        for name in ('platform_protocol.json','subtask_prompts.json','task_card.yaml','dagger_validation.json','annotation_enrichment.json'):
+        for name in ('platform_protocol.json','subtask_prompts.json','task_card.yaml','dagger_validation.json','annotation_enrichment.json','trim_report.json'):
             file=package/'meta'/name
             if file.exists():
                 dest=temporary/f'processing/episode_{index:06d}'/name;dest.parent.mkdir(parents=True,exist_ok=True);shutil.copyfile(file,dest)
@@ -106,7 +106,7 @@ def merge(packages,output,*,batch_id,purpose,group,image_mode):
                annotation_source='executed_control_context'))
     write_json(temporary/'meta/subtask_prompts.json',dict(stage='coarse',training_task_field='task_index -> meta/tasks.jsonl',episodes=references))
     write_json(temporary/'meta/platform_protocol.json',dict(schema='dagger-batch-v1',purpose=purpose,image_mode=image_mode,
-      source_time_preserved=True,ordinary_idle_cleaning=False,speedup=False,
+      source_time_preserved=False,source_time_mapping_preserved=True,ordinary_idle_cleaning=True,speedup=False,
       training_adapter_required=True,mask_fields=['dagger.action_mask','dagger.action_weight','dagger.max_horizon'],episodes=references))
     write_json(temporary/'meta/dagger_batch.json',dict(batch_id=batch_id,purpose=purpose,group=group,image_mode=image_mode,
       sources=[str(Path(p).resolve()) for p in packages],source_count=len(packages)))

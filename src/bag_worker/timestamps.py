@@ -9,20 +9,7 @@ from rosbags.typesys import Stores, get_typestore, get_types_from_idl, get_types
 from rosbags.interfaces import Nodetype
 
 
-class TimeMap:
-    def __init__(self, start_ns, ranges_ns):
-        self.ranges = [(start_ns+a, start_ns+b) for a,b in ranges_ns]
-        self.starts = [a for a,_ in self.ranges]
-        self.totals = [0]
-        for a,b in self.ranges:
-            self.totals.append(self.totals[-1]+b-a)
-
-    def __call__(self, stamp):
-        index = bisect.bisect_right(self.starts, stamp)-1
-        if index < 0:
-            return stamp
-        a,b = self.ranges[index]
-        return stamp-self.totals[index]-min(stamp-a,b-a)
+from .time_mapping import TimeMap
 
 
 def load_definitions(text, name, encoding='ros2msg'):

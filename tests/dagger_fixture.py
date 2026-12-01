@@ -32,7 +32,7 @@ def seal(path):
     files.append(path/'manifest.json');(path/'checksums.sha256').write_text(''.join(digest(p)+'  '+p.relative_to(path).as_posix()+'\n' for p in files))
 
 
-def episode(root,grade='A',name='episode0',*,interventions=5,result='success',missing=False):
+def episode(root,grade='A',name='episode0',*,interventions=5,result='success',missing=False,arm_idle=None):
     root=Path(root);path=root/grade/name;path.mkdir(parents=True)
     origin=1_700_000_000_000_000_000;frames=100*interventions+50
     store=get_typestore(Stores.ROS2_HUMBLE);store.register(get_types_from_msg(VIDEO_DEF,VIDEO));types=store.types
@@ -71,7 +71,8 @@ def episode(root,grade='A',name='episode0',*,interventions=5,result='success',mi
                     ev=dict(event_type=kind,source_timestamp_ns=stamp,intervention_id=cycle+1,sides=['left'])
                     send('/recording/events',types['std_msgs/msg/String'](json.dumps(ev)),stamp)
             for group,(_,names) in GROUPS.items():
-                values=np.full(len(names),i*.0001)
+                v=(min(i,arm_idle[0])+max(0,i-arm_idle[1]))*.0001 if arm_idle and group.endswith('_arm') else i*.0001
+                values=np.full(len(names),v)
                 message=types['sensor_msgs/msg/JointState'](header,list(names),values,np.array([],dtype=float),np.array([],dtype=float))
                 for topic in (output_topic(group),output_topic(group).replace('/action/command','/state/joints')):send(topic,message,stamp)
             layout=types['std_msgs/msg/MultiArrayLayout']([],0)

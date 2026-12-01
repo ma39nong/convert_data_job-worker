@@ -78,7 +78,7 @@ def write_video(episode, topic, timeline, path, *, max_age_s=.25):
 
 def write_package(episode, output, task_card, *, purpose, cameras, follow_trim_s=.3,
                   pre_takeover_s=1., latest_round=None, auto_weight=.3, numeric_only=False, format_report=None, effective_annotation=None,
-                  prompt_mode="stage", image_mode="three", roi=None):
+                  prompt_mode="stage", image_mode="three", roi=None, clean_idle=True):
     """One input episode per immutable output package; never modifies raw MCAP."""
     import pyarrow as pa
     import pyarrow.parquet as pq
@@ -114,9 +114,22 @@ def write_package(episode, output, task_card, *, purpose, cameras, follow_trim_s
             first=next(video_frames(episode,topic),None)
             if first is None:raise ValueError('Empty camera topic: '+topic)
             lower=max(lower,first[0])
-    origin=int(native_stamps[0]);start=math.ceil((lower-origin)*30/1e9)
-    indices=np.arange(start,(int(native_stamps[-1])-origin)*30//1_000_000_000+1,dtype=np.int64)
-    timeline=origin+indices*1_000_000_000//30
+    origin=int(native_stamps[0])
+    from .cleaning import inspect as inspect_idle
+    from bag_worker.time_mapping import TimeMap
+    arms=[]
+    for group in ('left_arm','right_arm'):
+        rows=streams[output_topic(group).replace('/action/command','/state/joints')]
+        arms.append((np.asarray([t for t,_ in rows],dtype=np.int64),np.asarray([v for _,v in rows]),list(GROUPS[group][1])))
+    trim_report=inspect_idle(arms,origin) if clean_idle else {'runs':[],'deleted_seconds':0.,'disabled':True}
+    cuts=[(int(r['start_ns'])-origin,int(r['end_ns'])-origin) for r in trim_report['runs']]
+    mapping=TimeMap(origin,cuts)
+    start=math.ceil((mapping(int(lower))-origin)*30/1e9)
+    indices=np.arange(start,(mapping(int(native_stamps[-1]))-origin)*30//1_000_000_000+1,dtype=np.int64)
+    compact_timeline=origin+indices*1_000_000_000//30
+    timeline=np.asarray([mapping.inverse(int(t)) for t in compact_timeline],dtype=np.int64)
+    boundaries=np.asarray([a-mapping.totals[i] for i,(a,b) in enumerate(mapping.ranges)],dtype=np.int64)
+    clean_segments=np.searchsorted(boundaries,compact_timeline,side='right').astype(np.int64)
     if not len(timeline):raise ValueError('Episode has no complete policy-clock sample')
     native_indices=np.searchsorted(native_stamps,timeline,side='right')-1
     weights=native['group_weight'][native_indices].copy()
@@ -135,6 +148,7 @@ def write_package(episode, output, task_card, *, purpose, cameras, follow_trim_s
     for g in range(4):
         remaining=0
         for i in range(len(timeline)-1,-1,-1):
+            if i+1<len(timeline) and clean_segments[i]!=clean_segments[i+1]:remaining=0
             remaining=remaining+1 if mask[i,g] else 0
             safe_horizon[i,g]=min(safe_horizon[i,g],remaining)
     expanded_mask=np.repeat(mask,PART_SIZES,axis=1)
@@ -152,7 +166,7 @@ def write_package(episode, output, task_card, *, purpose, cameras, follow_trim_s
         'timestamp':(np.arange(count)/30).astype(np.float32),'frame_index':np.arange(count,dtype=np.int64),
         'episode_index':np.zeros(count,dtype=np.int64),'index':np.arange(count,dtype=np.int64),
         'task_index':np.asarray(task_ids,dtype=np.int64),'source_timestamp_ns':timeline,
-        'dagger.is_intervention':segment>=0,'dagger.segment_id':segment,'dagger.control_state':mode,
+        'dagger.clean_segment_id':clean_segments,'dagger.is_intervention':segment>=0,'dagger.segment_id':segment,'dagger.control_state':mode,
         'dagger.action_mask':expanded_mask,'dagger.action_weight':expanded_weight,
         'dagger.max_horizon':safe_horizon.astype(np.int64),'dagger.excluded':~eligible}
     columns.update(coarse_stage_index=coarse['coarse_stage_index'],recorded_stage=coarse['recorded_stage'])
@@ -184,6 +198,7 @@ def write_package(episode, output, task_card, *, purpose, cameras, follow_trim_s
         meta=temporary/'meta';meta.mkdir()
         write_json(temporary/'stage_annotations.json',coarse['document'])
         write_json(meta/'subtask_prompts.json',coarse['prompts'])
+        write_json(meta/'trim_report.json',trim_report)
         if effective_annotation is not None:write_json(meta/'annotation_enrichment.json',effective_annotation)
 
         excluded=excluded_ranges(timeline,mask)
@@ -215,7 +230,8 @@ def write_package(episode, output, task_card, *, purpose, cameras, follow_trim_s
         write_json(meta/'stats.json',stats)
         (meta/'episodes_stats.jsonl').write_text(json.dumps(dict(episode_index=0,stats=stats))+'\n')
         protocol=dict(recipe_sha256=recipe(),schema='sharpa.dagger.export.v1',specification='DAgger v0.5',purpose=purpose,
-            fps=30,follow_trim_s=follow_trim_s,pre_takeover_s=pre_takeover_s,latest_round=latest_round,
+            idle_cleaning=bool(clean_idle),time_compaction='ordinary_dual_arm_idle',source_time_mapping_preserved=True,
+            deleted_idle_seconds=trim_report['deleted_seconds'],fps=30,follow_trim_s=follow_trim_s,pre_takeover_s=pre_takeover_s,latest_round=latest_round,
             optional_auto_weight=auto_weight,source_type_mapping={'dagger':'hg_dagger','deployment':'eval'},
             group_order=list(GROUPS),group_dimensions=PART_SIZES,action_basis=info.get('action_semantics'),
             cameras=cameras,image_mode=image_mode,prompt_mode=prompt_mode,numeric_only=numeric_only,source_episode=str(episode),

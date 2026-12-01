@@ -34,4 +34,9 @@ def recipe():
     root=Path(__file__).parent;h=hashlib.sha256()
     for path in sorted(root.rglob('*.py')):
         h.update(path.relative_to(root).as_posix().encode());h.update(b'\0');h.update(path.read_bytes())
+    # Shared ordinary cleaning changes must invalidate DAgger output caches too.
+    from bag_worker import idle_detection,time_mapping,idle_audit
+    for module in (idle_detection,time_mapping,idle_audit):
+        path=Path(module.__file__)
+        h.update(module.__name__.encode());h.update(b'\0');h.update(path.read_bytes())
     return h.hexdigest()

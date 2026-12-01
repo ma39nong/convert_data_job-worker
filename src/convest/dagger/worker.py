@@ -101,6 +101,10 @@ class Engine:
             certificate=dict(status='PASSED',episode_uid=info['episode_uid'],manifest_sha256=digest(source_path/'manifest.json'))
             _,contexts,_=control_records(source_path)
             item['stages']=[dict(timestamp_ns=t,stage=c.get('stage'),prompt=c.get('prompt')) for t,c in contexts]
+            roi_settings=self.cfg['roi']
+            if self.cfg['image_mode']=='four':
+                from .resources import for_episode
+                roi_settings=for_episode(info,roi_settings,cache_root=self.root.parent.parent)
             item['state']='converting';self.save()
             for purpose in self.cfg['purposes']:
                 if purpose=='RECAP' and info.get('task_result')=='unknown':
@@ -112,7 +116,7 @@ class Engine:
                     write_package(source_path,target,card,purpose=purpose.lower(),cameras=cameras,
                        follow_trim_s=self.cfg['follow_trim_s'],pre_takeover_s=self.cfg['pre_takeover_s'],
                        format_report=certificate,effective_annotation=enrichment,prompt_mode=self.cfg['prompt_mode'],
-                       image_mode=self.cfg['image_mode'],roi=self.cfg['roi'])
+                       image_mode=self.cfg['image_mode'],roi=roi_settings)
                 except ValueError as error:
                     if any(word in str(error) for word in ('no eligible intervention','No eligible frames')):
                         item['excluded'][purpose]=str(error);continue

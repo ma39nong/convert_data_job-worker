@@ -90,7 +90,7 @@ class Manager:
             output=Path(self.settings['local_output'])
             volume=next(p for p in (output,*output.parents) if p.is_dir())
             disk=shutil.disk_usage(volume)
-            return dict(disk=dict(free=disk.free,total=disk.total),settings=self.settings,runtime=self.status(),progress=read(root/'progress.json',{}) if root else {},
+            return dict(trial_report=read(self.root/'trial-report.json'),disk=dict(free=disk.free,total=disk.total),settings=self.settings,runtime=self.status(),progress=read(root/'progress.json',{}) if root else {},
                 items=items,batches=state.get('batches',[]),pending=sum(i['state']=='converted' and not i.get('batch_id') for i in items))
     def logs(self):
         root=self.current()

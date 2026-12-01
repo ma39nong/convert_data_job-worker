@@ -37,3 +37,23 @@ def check(roi):
         proof['python']=str(python);proof['device']=roi['device']
     except Exception:issues.append('四路视觉环境尚未就绪')
     return dict(ready=not issues,message='四路已准备好：三路 RGB + 交互区域，可直接开始转换' if not issues else '四路尚未准备好：'+'；'.join(issues),proof=proof)
+
+
+def for_episode(info,roi,*,cache_root):
+    """Honor recorded checkpoint statistics instead of reusing another model's preset."""
+    from copy import deepcopy
+    import re
+    meta=(info.get('run_summary') or {}).get('model_metadata.json') or {}
+    expected=meta.get('normalization_sha256') if isinstance(meta,dict) else None
+    if not expected:return deepcopy(roi)
+    if not isinstance(expected,str) or not re.fullmatch('[0-9a-f]{64}',expected):raise ValueError('原包中的模型参数哈希无效')
+    candidates=[Path(roi['norm_stats'])] if roi.get('norm_stats') else []
+    candidates.append(Path(cache_root)/'resources/norm-stats'/expected/'norm_stats.json')
+    recorded=meta.get('norm_stats')
+    if isinstance(recorded,str) and recorded:
+        asset_id=Path(recorded).parent.name
+        candidates.append(Path.home()/'tomato-openpi/assets'/asset_id/'norm_stats.json')
+    for path in candidates:
+        if path.is_file() and digest(path)==expected:
+            result=deepcopy(roi);result['norm_stats']=str(path);return result
+    raise ValueError('当前四路参数与原包记录的模型不匹配；需准备哈希为 '+expected+' 的配套参数')

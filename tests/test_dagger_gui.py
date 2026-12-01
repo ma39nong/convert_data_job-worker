@@ -80,3 +80,17 @@ def test_resource_check_verifies_shape_and_version(tmp_path,monkeypatch):
     assert not resources.check(roi)['ready']
     (model/'model.pt').write_bytes(b'changed')
     assert '定位器' in resources.check(roi)['message']
+
+
+def test_four_view_uses_original_recording_model_stats(tmp_path):
+    from convest.dagger.resources import for_episode
+    from convest.dagger.common import digest
+    wrong=tmp_path/'another-model.json';wrong.write_text('{"model":"another"}')
+    correct=tmp_path/'correct.json';correct.write_text('{"model":"recorded"}');expected=digest(correct)
+    cached=tmp_path/'resources/norm-stats'/expected/'norm_stats.json';cached.parent.mkdir(parents=True);cached.write_bytes(correct.read_bytes())
+    info={'run_summary':{'model_metadata.json':{'normalization_sha256':expected}}}
+    cfg={'norm_stats':str(wrong),'profile':'in_hand119_right_truss_v1'}
+    assert for_episode(info,cfg,cache_root=tmp_path)['norm_stats']==str(cached)
+    assert cfg['norm_stats']==str(wrong)
+    cached.write_text('changed')
+    with pytest.raises(ValueError,match='不匹配'):for_episode(info,cfg,cache_root=tmp_path)

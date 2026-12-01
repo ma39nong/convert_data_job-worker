@@ -102,6 +102,11 @@ class Handler(BaseHTTPRequestHandler):
             body=json.loads(self.rfile.read(length));route=urlsplit(self.path).path;m=self.server.manager
             if route.startswith('/api/dagger/'):
                 action=route.rsplit('/',1)[-1];d=self.server.dagger
+                if action=='prepare-roi':
+                    from convest.dagger.config import defaults as dagger_defaults,validate as dagger_validate
+                    from convest.dagger.resources import check
+                    cfg=dagger_defaults();cfg['roi']=body['roi'];cfg=dagger_validate(cfg)
+                    return self.send(check(cfg['roi']))
                 if action=='check':return self.send(call(endpoint(body['server']),{'operation':'check'},timeout=20))
                 if action=='save':return self.send(d.save(body))
                 if action in ('start','stop','flush','retry'):return self.send(getattr(d,action)())

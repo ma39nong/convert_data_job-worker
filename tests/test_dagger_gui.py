@@ -53,3 +53,30 @@ def test_worker_gui_control_start_stop_resume_and_config_lock(tmp_path):
     finally:
         m.stop()
         if m.child:m.child.wait(timeout=8)
+
+
+def test_four_view_preflight_rejects_missing_resources_before_worker(tmp_path):
+    m=Manager(tmp_path/'ui');cfg=m.settings.copy();cfg.update(source=str(tmp_path/'input'),local_output=str(tmp_path/'output'),image_mode='four')
+    Path(cfg['source']).mkdir();cfg['roi']={**cfg['roi'],'locator':str(tmp_path/'missing-model'),'norm_stats':'','python':str(tmp_path/'missing-python')}
+    m.save(cfg)
+    with pytest.raises(ValueError,match='四路尚未准备好'):m.start()
+    assert m.child is None and m.current() is None
+
+
+def test_resource_check_verifies_shape_and_version(tmp_path,monkeypatch):
+    from types import SimpleNamespace
+    from convest.dagger import resources
+    from convest.dagger.common import digest,write_json
+    model=tmp_path/'model';(model/'primary').mkdir(parents=True)
+    for file in ('model.pt','primary/model.pt'):(model/file).write_bytes(file.encode())
+    hashes={f:digest(model/f) for f in ('model.pt','primary/model.pt')};monkeypatch.setattr(resources,'WEIGHTS',hashes)
+    write_json(model/'receipt.json',{'parent_model_sha256':hashes['primary/model.pt']})
+    import sys
+    roi=dict(locator=str(model),norm_stats=str(tmp_path/'stats.json'),python=sys.executable,device='cpu')
+    monkeypatch.setattr(resources.subprocess,'run',lambda *a,**k:SimpleNamespace(returncode=0,stdout='{"cuda":false}\n'))
+    write_json(Path(roi['norm_stats']),{'norm_stats':{'state':{'q01':[-1]*58,'q99':[1]*58}}})
+    assert resources.check(roi)['ready']
+    write_json(Path(roi['norm_stats']),{'norm_stats':{'state':{'q01':[-1]*2,'q99':[1]*2}}})
+    assert not resources.check(roi)['ready']
+    (model/'model.pt').write_bytes(b'changed')
+    assert '定位器' in resources.check(roi)['message']

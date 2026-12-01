@@ -48,6 +48,10 @@ class Manager:
             if self.status()['state'] in ('starting','running','stopping'):return self.snapshot()
             cfg=config.validate(self.settings)
             if not cfg['source'] or not Path(cfg['source']).is_dir():raise ValueError('请选择存在的原始 MCAP 分类目录')
+            if cfg['image_mode']=='four':
+                from .resources import check
+                ready=check(cfg['roi'])
+                if not ready['ready']:raise ValueError(ready['message'])
             root=self.root/'runs'/config.identity(cfg);root.mkdir(parents=True,exist_ok=True)
             write_json(root/'spec.json',cfg);(root/'stop-request.json').unlink(missing_ok=True)
             env={**os.environ,'PYTHONUNBUFFERED':'1','PYTHONPATH':str(Path(__file__).resolve().parents[2]),'OPENBLAS_NUM_THREADS':'1','OMP_NUM_THREADS':'1'}

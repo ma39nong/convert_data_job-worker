@@ -16,6 +16,9 @@ TRAIN='/mnt/data/train_platform/datasets/tomato_sharpa'
 
 def defaults():
     roi_python=Path.home()/'sharpa-pi05/.venv/bin/python'
+    # Only reuse statistics whose identity matches the reviewed in-hand119 model.
+    candidates=(ROOT/'resources/inhand119/norm_stats.json',Path.home()/'tomato-openpi/assets/tomato_in_hand119_rgb_crop_v3_r1_delta_30hz/norm_stats.json')
+    norm_stats=next((str(p) for p in candidates if p.is_file() and file_digest(p)=='8b06358841e0570ff842883ab8a49a0fd3c9be7b68b59820d93741cd8a06ccde'),'')
     return dict(schema_version=1,source='',local_output=str(ROOT/'datasets'),
       data_server=dict(host='192.168.10.202',user='user',port=22),
       training_server=dict(host='28',user='mengxiang',port=28),
@@ -27,7 +30,7 @@ def defaults():
       upload_raw=True,upload_202=True,upload_28=True,follow_trim_s=.3,pre_takeover_s=1.,
       poll_seconds=3,stable_seconds=5,enrich_missing=False,round=1,scenario_tag='ID',operator_id='',
       success_criteria='',max_duration_s=120,
-      roi=dict(locator=str(Path.home()/'sharpa-pi05/.deployment/crop_locator'),norm_stats='',
+      roi=dict(locator=str(Path.home()/'sharpa-pi05/.deployment/crop_locator'),norm_stats=norm_stats,
           python=str(roi_python) if roi_python.exists() else sys.executable,
           profile='in_hand119_right_truss_v1',device='cpu'))
 

@@ -1,0 +1,102 @@
+/* Shared navigation for both workflows. Keep status IDs compatible with each UI. */
+.workspace-header {
+  height: 82px;
+  padding: 0 36px;
+  display: grid;
+  grid-template-columns: 228px minmax(300px, 1fr) auto;
+  align-items: center;
+  gap: 36px;
+  background: #fff;
+  color: #182337;
+  border-top: 4px solid #142d4b;
+  border-bottom: 1px solid #e6ebf2;
+}
+.workspace-header .brand-logo {
+  display: block;
+  width: 228px;
+  max-width: 100%;
+  height: 44px;
+  object-fit: cover;
+  object-position: center;
+  min-width: 0;
+}
+.workspace-header .workflow-switch {
+  width: 100%;
+  max-width: 850px;
+  margin: 0 auto;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 28px;
+}
+.workspace-header .workflow-switch a {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  min-height: 42px;
+  padding: 8px 20px;
+  border: 1px solid #e1e7f0;
+  border-radius: 7px;
+  color: #62718a;
+  background: #fff;
+  text-decoration: none;
+  white-space: nowrap;
+  font-size: 14px;
+  font-weight: 600;
+  transition: background .15s, border-color .15s;
+}
+.workspace-header .workflow-switch a:hover {
+  border-color: #9ab7ec;
+  background: #f6f9ff;
+}
+.workspace-header .workflow-switch a[aria-current="page"] {
+  color: #245ac0;
+  background: #eef4ff;
+  border-color: #a5bfee;
+}
+.workspace-header .workflow-switch a:focus-visible {
+  outline: 2px solid #2c65df;
+  outline-offset: 3px;
+}
+.workspace-header .header-right {
+  display: flex;
+  align-items: center;
+  gap: 22px;
+  margin: 0;
+  white-space: nowrap;
+}
+.workspace-header .pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 11px;
+  font-weight: 400;
+  background: #eaf6ef;
+  color: #298862;
+  padding: 5px 11px;
+  border-radius: 20px;
+  white-space: nowrap;
+}
+.workspace-header .pill::before {
+  content: "";
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin: 0;
+  border-radius: 50%;
+  background: currentColor;
+}
+.workspace-header .pill.error { color: #ad4438; background: #fff0ed; }
+.workspace-header .muted { color: #7c8798; font-size: 12px; }
+@media (max-width: 1200px) {
+  .workspace-header { padding: 0 24px; gap: 24px; grid-template-columns: 200px minmax(290px, 1fr) auto; }
+  .workspace-header .brand-logo { width: 200px; }
+  .workspace-header .workflow-switch { gap: 16px; }
+  .workspace-header .header-right #disk { display: none; }
+}
+@media (max-width: 780px) {
+  .workspace-header { height: auto; padding: 12px 18px; gap: 12px; grid-template-columns: 1fr auto; }
+  .workspace-header .brand-logo { width: 180px; height: 40px; }
+  .workspace-header .header-right { grid-column: 2; grid-row: 1; }
+  .workspace-header .workflow-switch { grid-column: 1 / -1; grid-row: 2; max-width: none; gap: 12px; }
+  .workspace-header .workflow-switch a { padding: 8px 12px; min-height: 40px; font-size: 13px; }
+}

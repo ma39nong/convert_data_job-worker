@@ -62,7 +62,7 @@ class Handler(BaseHTTPRequestHandler):
                 file=Path(__file__).parents[1]/'dagger/static'/({'/dagger':'index.html','/dagger/':'index.html'}.get(route.path,route.path.rsplit('/',1)[-1]))
                 mime={'html':'text/html','js':'text/javascript','css':'text/css'}[file.suffix[1:]]+'; charset=utf-8'
                 return self.send(file.read_bytes(),mime=mime)
-            files={'/':'index.html','/app.js':'app.js','/style.css':'style.css','/brand-logo.png':'brand-logo.png'}
+            files={'/':'index.html','/app.js':'app.js','/style.css':'style.css','/workspace-header.css':'workspace-header.css','/brand-logo.png':'brand-logo.png'}
             if route.path in files:
                 file=STATIC/files[route.path]
                 mime={'html':'text/html','js':'text/javascript','css':'text/css','png':'image/png'}[file.suffix[1:]]

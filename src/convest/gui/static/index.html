@@ -5,20 +5,18 @@
     <meta name="viewport" content="width=device-width,initial-scale=1" />
     <title>工作站清洗与上传控制台 · 厘清智能</title>
     <link rel="stylesheet" href="/style.css" />
+    <link rel="stylesheet" href="/workspace-header.css" />
   </head>
   <body>
-<nav style="padding:10px 24px;background:#102a43"><a style="color:#a5d8ff" href="/dagger">Franka–Sharpa DAgger 转换工作台 ↗</a></nav>
-    <header aria-label="工作站清洗与上传控制台">
-      <img
-        class="brand-logo"
-        src="/brand-logo.png"
-        width="2172"
-        height="724"
-        alt="厘清智能"
-      />
+    <header class="workspace-header" aria-label="数据转换工作台">
+      <img class="brand-logo" src="/brand-logo.png" width="2172" height="724" alt="厘清智能" />
+      <nav class="workflow-switch" aria-label="转换模式">
+        <a href="/" aria-current="page">普通数据转换</a>
+        <a href="/dagger">DAgger 数据转换</a>
+      </nav>
       <div class="header-right">
-        <span id="server-state" class="pill">连接本机…</span
-        ><span id="disk" class="muted"></span>
+        <span id="server-state" class="pill" role="status">连接本机…</span>
+        <span id="disk" class="muted"></span>
       </div>
     </header>
     <main>

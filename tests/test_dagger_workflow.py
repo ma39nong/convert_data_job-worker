@@ -69,12 +69,15 @@ def test_all_grades_archive_ab_only_and_manual_seal(tmp_path):
 
 def test_missing_annotations_explicit_enrichment_and_unknown_result(tmp_path):
     path=episode(tmp_path/'raw',interventions=1,missing=True,result='unknown');cfg=config(tmp_path,tmp_path/'raw')
+    info=json.loads((path/'episode.json').read_text());info['dagger'].pop('operator_id',None)
+    write_json(path/'episode.json',info);seal(path)
     original=digest(path/'episode.json');e=engine(tmp_path,cfg);e.tick();assert next(iter(e.state['items'].values()))['state']=='needs_fix'
     cfg.update(enrich_missing=True,success_criteria='采摘完成，番茄入篮并放回果梗',max_duration_s=120)
     e=engine(tmp_path,cfg);e.tick();item=next(iter(e.state['items'].values()));assert item['state']=='converted',item
     assert set(item['outputs'])=={'BC'} and 'RECAP' in item['excluded']
     assert digest(path/'episode.json')==original
     enrichment=json.loads((Path(item['outputs']['BC'])/'meta/annotation_enrichment.json').read_text());assert 'task_definition' in enrichment['filled_fields']
+    assert 'operator_id' not in enrichment['dagger'] and 'operator_id' not in enrichment['filled_fields']
 
 
 def test_crc_failures_and_raw_transfer_retry_do_not_publish(tmp_path):

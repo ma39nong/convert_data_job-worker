@@ -61,7 +61,7 @@ def annotation(source,cfg):
     enrichment=None
     if cfg['enrich_missing']:
         changed=[]
-        for key in ('round','scenario_tag','operator_id'):
+        for key in ('round','scenario_tag'):
             if dagger.get(key) in (None,''):
                 dagger[key]=cfg[key];changed.append(key)
         if card.get('max_duration_s') is None or card.get('definition_status')=='review_taxonomy_only':

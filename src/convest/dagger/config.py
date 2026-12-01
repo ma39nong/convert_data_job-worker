@@ -58,7 +58,7 @@ def validate(value):
     if type(cfg['round']) is not int or cfg['round']<0 or cfg['scenario_tag'] not in ('ID','OOD','replay'):raise ValueError('采集轮次或场景标签无效')
     if not isinstance(cfg['operator_id'],str) or not isinstance(cfg['success_criteria'],str):raise ValueError('任务说明无效')
     if cfg['enrich_missing'] and (not cfg['success_criteria'].strip() or not isinstance(cfg['max_duration_s'],(float,int)) or isinstance(cfg['max_duration_s'],bool) or not math.isfinite(cfg['max_duration_s']) or cfg['max_duration_s']<=0):
-        raise ValueError('补齐标注前请确认真实成功标准和最长任务时长')
+        raise ValueError('补齐标注前请选择本批次任务，并确认任务超时时长')
     roi=cfg['roi']
     if not isinstance(roi,dict) or set(roi)!=set(defaults()['roi']):raise ValueError('ROI 设置无效')
     for name in ('locator','norm_stats','python'):

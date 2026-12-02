@@ -420,7 +420,14 @@ class Bag:
                 (partial / 'subtasks.yaml').write_text(
                     yaml.safe_dump(annotation_document, allow_unicode=True, sort_keys=False), encoding='utf-8')
             state = self.root / 'collection_state.json'
-            if state.exists():
+            from convest.sources.dagger_rosbag_lifecycle import has_dagger_evidence
+            if has_dagger_evidence(self.root):
+                from convest.sources.gello_rosbag2 import load_collection_state
+                derived,_,_=load_collection_state(self.root)
+                if not derived.get('finalized') or derived.get('failures'):
+                    raise ValueError('DAgger source postflight failed: '+str(derived.get('failures')))
+                (partial/'source_collection_state.json').write_text(json.dumps(derived,ensure_ascii=False,indent=2)+'\n')
+            elif state.exists():
                 # This sidecar describes the source recording, not the edited bag.
                 shutil.copy2(state, partial / 'source_collection_state.json')
             if output.exists():

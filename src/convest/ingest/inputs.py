@@ -46,7 +46,8 @@ def check_input(bag,route,expected,progress=None):
     item=discover(bag)[0]
     if not item['eligible']:raise ValueError(item['reason'])
     known={f['name']:f['sha256'] for f in ready['volumes']}
-    known.update({'metadata.yaml':ready['metadata_sha256'],'collection_state.json':ready['collection_state_sha256']})
+    known['metadata.yaml']=ready['metadata_sha256']
+    if ready.get('collection_state_sha256'):known['collection_state.json']=ready['collection_state_sha256']
     files=[{'path':r['path'],'size':r['size'],'sha256':known.get(r['path']) or checksum(bag/r['path'])}
            for r in expected if not r['directory']]
     require_same(bag,expected)

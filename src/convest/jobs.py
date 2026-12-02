@@ -34,7 +34,8 @@ def check_ready(path,contract,schema_dir,profile=None,progress=None):
     path=Path(path).resolve();before=snapshot(path)
     if any(p.name.endswith(('.partial','.tmp','-wal','-shm')) for p in path.iterdir()):
         raise ValueError('Input has transfer/SQLite temporary files')
-    state=json.loads((path/'collection_state.json').read_text())
+    from .sources.gello_rosbag2 import load_collection_state
+    state,_,state_file=load_collection_state(path)
     if state.get('state')!='finalized' or state.get('finalized') is not True or state.get('failures'):
         raise ValueError('Capture is not finalized and eligible')
     meta=yaml.safe_load((path/'metadata.yaml').read_text())['rosbag2_bagfile_information']
@@ -73,7 +74,8 @@ def check_ready(path,contract,schema_dir,profile=None,progress=None):
     if snapshot(path)!=before:raise ValueError('Input changed during readiness check')
     return {'source':str(path),'snapshot':before,'volumes':files,'messages':total,
             'metadata_sha256':checksum(path/'metadata.yaml'),
-            'collection_state_sha256':checksum(path/'collection_state.json')}
+            'collection_state_sha256':checksum(path/'collection_state.json') if (path/'collection_state.json').is_file() else None,
+            'lifecycle_state_file':state_file}
 
 
 def run(config,run_root,episodes=None,resume=False,workers=1,episode_list=None,*,validated_inputs=None,progress=None,defer_source_final_hash=False):

@@ -33,7 +33,8 @@ def remaining(ws,mode='coarse',variant='normal',workflow=None):
     return [e['id'] for e in sorted(rows,key=key)]
 
 
-def create(ws,ids,mode,workers=None,provider='doubao',retry_policy='once'):
+def create(ws,ids,mode,workers=None,provider='doubao',retry_policy='once',fine_strategy='calibrated'):
+    if fine_strategy not in {'reference','calibrated'}:raise ValueError('未知细标注用途')
     if retry_policy not in {'once','until_success'}:raise ValueError('未知重试策略')
     if workers is not None and (type(workers) is not int or not 1<=workers<=8):raise ValueError('同时处理数量须为1–8的整数')
     if mode not in {'coarse','fine'}:raise ValueError('无效处理模式')
@@ -45,7 +46,7 @@ def create(ws,ids,mode,workers=None,provider='doubao',retry_policy='once'):
     # Keep normal sources ahead of speedup dependencies, preserving UI A/B order.
     ids=sorted(ids,key=lambda i:ws.store.entries[i]['variant']=='speedup')
     batch={'id':uuid.uuid4().hex,'mode':mode,'provider':provider,'state':'queued','order':ids,'phase':'initial',
-           'retry_policy':retry_policy,'initial_done':[],'retry_order':None,'retry_done':[],'results':{},'current_id':None,'created_at':time.time()}
+           'fine_strategy':fine_strategy,'retry_policy':retry_policy,'initial_done':[],'retry_order':None,'retry_done':[],'results':{},'current_id':None,'created_at':time.time()}
     if workers is not None:batch['workers']=workers
     checkpoint(ws,batch)
     with ws.lock:
@@ -69,7 +70,7 @@ def _run_once(ws,server,batch_id,*,finish=True):
             # New response identity on retry avoids replaying the same malformed cached output.
             namespace=(batch['id']+':retry:'+str(batch.get('retry_round',1))+':'+id_) if phase=='retry' else None
             try:
-                result=ws.process([id_],server,mode=batch['mode'],retry_namespace=namespace,provider=batch.get('provider','doubao'))['episodes'][0]
+                result=ws.process([id_],server,mode=batch['mode'],retry_namespace=namespace,provider=batch.get('provider','doubao'),fine_strategy=batch.get('fine_strategy','calibrated'))['episodes'][0]
             except Exception as exc:
                 result={'id':id_,'state':'failed','error':str(exc)}
                 with ws.lock:ws.queue[id_]={**result,'mode':batch['mode']};ws._checkpoint()
@@ -108,7 +109,7 @@ def _run_once(ws,server,batch_id,*,finish=True):
 def summary(ws):
     batch=active(ws)
     if not batch:return None
-    return {k:copy.deepcopy(batch.get(k)) for k in ('id','mode','provider','state','phase','current_id','current_ids','current_index','current_total','workers','retry_policy','retry_round','next_retry_at','attention_reason')}|{
+    return {k:copy.deepcopy(batch.get(k)) for k in ('id','mode','provider','fine_strategy','state','phase','current_id','current_ids','current_index','current_total','workers','retry_policy','retry_round','next_retry_at','attention_reason')}|{
         'total':len(batch['order']),'initial_completed':len(batch['initial_done']),
         'retry_total':len(batch['retry_order'] or []),'retry_completed':len(batch['retry_done']),
         'stop_requested':stop_requested(ws,batch['id']),

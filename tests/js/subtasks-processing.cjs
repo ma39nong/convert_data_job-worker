@@ -24,7 +24,7 @@ c.state.processMode='fine';assert.equal(c.directoryStats(group,rows).pending,1);
   await api.startRemaining();await api.startProcessing(['new-video']);
   assert.equal(requests[0].body.workflow,'without_return');assert.equal(requests[0].body.workers,2);assert.equal(requests[0].body.all_remaining,true);
   assert.equal(requests[1].body.workers,2);assert.deepEqual(Array.from(requests[1].body.ids),['new-video']);
-  api.state.processWorkers=8;api.state.processProvider='qwen';await api.startRemaining();assert.equal(requests[2].body.workers,8);assert.equal(requests[2].body.provider,'qwen');await api.startProcessing(['qwen-video']);assert.equal(requests[3].body.provider,'qwen');
+  api.state.processWorkers=8;api.state.processProvider='qwen';api.state.fineStrategy='reference';await api.startRemaining();assert.equal(requests[2].body.workers,8);assert.equal(requests[2].body.provider,'qwen');await api.startProcessing(['qwen-video']);assert.equal(requests[3].body.provider,'qwen');assert.equal(requests[2].body.fine_strategy,'reference');assert.equal(requests[3].body.fine_strategy,'reference');
   console.log('both processing entry points forward selected parallel worker count passed');
 })().catch(e=>{console.error(e);process.exitCode=1;});
 

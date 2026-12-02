@@ -280,9 +280,12 @@ def process_one(ws,id_,manifest,forests,model_key):
 
 
 
-def process_qwen(ws,ep,current,*,retry_namespace=None,allow_network=True):
-    """Paid analysis at most once per valid source/coarse draft; calibration is mandatory."""
+def process_qwen(ws,ep,current,*,retry_namespace=None,allow_network=True,strategy='calibrated'):
+    """Explicit reference bootstrap or calibrated processing; preserve saved layers."""
     from . import fine_cycles
+    if strategy not in {'reference','calibrated'}:raise ValueError('未知细标注用途')
+    if strategy=='reference':
+        return fine_cycles.process(ws,ep,current,retry_namespace=retry_namespace,allow_network=allow_network)
     with ws.lock,ws.store.lock:
         if ws.stages(ep,current)['fine'].get('saved_at') or current.get('status')=='reviewed':return 'preserved'
         coarse=reviewed_coarse(ws,ep)

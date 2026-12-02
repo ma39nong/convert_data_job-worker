@@ -165,3 +165,53 @@ def test_pipeline_rejects_missing_or_incompatible_model_before_paid_call(tmp_pat
         with pytest.raises(ValueError,match='机器人类型'):learned.process_qwen(ws,ep,store.load(ep))
         assert not (ws.root/'fine-proposals'/(ep.id+'.json')).exists()
     finally:store.lockfile.close()
+
+
+def test_reference_bootstrap_needs_no_local_model_and_preserves_coarse_and_saved_fine(tmp_path,monkeypatch):
+    from convest.subtasks import fine_cycles
+    from test_subtasks_fine_cycles import mock_request,response
+    ep,store,ws,coarse=setup(tmp_path);calls=[]
+    mock_request(monkeypatch,ep,tmp_path,response(ep),calls)
+    monkeypatch.setattr(learned,'load_models',lambda *a:pytest.fail('reference bootstrap must not require local model'))
+    original=ws.stage_path(ep.id,'coarse').read_bytes()
+    try:
+        result=ws.process([ep.id],SimpleNamespace(doubao_key=''),mode='fine',provider='qwen',fine_strategy='reference')
+        assert result['episodes'][0]['state']=='ready' and len(calls)==1
+        draft=ws.stages(ep)['fine'];assert not draft['saved_at'] and all(not s['reviewed'] for s in draft['segments'])
+        assert ws.stage_path(ep.id,'coarse').read_bytes()==original
+        assert learned.process_qwen(ws,ep,store.load(ep),strategy='reference')=='preserved' and len(calls)==1
+        ws.save_stage(ep,'fine',draft,confirm_review=True);saved=ws.stage_path(ep.id,'fine').read_bytes()
+        assert learned.process_qwen(ws,ep,store.load(ep),strategy='reference')=='preserved'
+        assert ws.stage_path(ep.id,'fine').read_bytes()==saved
+    finally:store.lockfile.close()
+
+
+def test_http_reference_mode_bypasses_only_model_requirement_not_coarse_review(tmp_path,monkeypatch):
+    import threading,time,urllib.request,urllib.error
+    from convest.subtasks.server import Server
+    from convest.subtasks import qwen,fine_cycles
+    ep,store,ws,coarse=setup(tmp_path);output=store.output;store.lockfile.close();calls=[]
+    monkeypatch.setattr(qwen,'configured',lambda:True)
+    monkeypatch.setattr(fine_cycles,'process',lambda *a,**kw:(calls.append(1) or 'ready'))
+    server=Server(('127.0.0.1',0),[ep.root],output)
+    thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start();base=f'http://127.0.0.1:{server.server_port}'
+    def post(strategy):
+        req=urllib.request.Request(base+'/api/workspace/process',data=json.dumps({'ids':[ep.id],'mode':'fine','provider':'qwen','fine_strategy':strategy}).encode(),headers={'X-Subtasks-Token':server.token})
+        return json.load(urllib.request.urlopen(req))
+    try:
+        with pytest.raises(urllib.error.HTTPError):post('calibrated')
+        with pytest.raises(urllib.error.HTTPError):post('invalid')
+        assert not calls
+        j=post('reference');assert j['fine_strategy']=='reference'
+        for _ in range(100):
+            result=json.load(urllib.request.urlopen(base+'/api/job?id='+j['job']))
+            if result['state'] not in {'queued','running'}:break
+            time.sleep(.02)
+        assert result['state']=='completed' and calls==[1]
+        from convest.subtasks.processing_queue import active
+        assert active(server.workspace)['fine_strategy']=='reference'
+        # Removing reviewed coarse prevents even ordinary Qwen from starting.
+        server.workspace.stage_path(ep.id,'coarse').unlink()
+        with pytest.raises(urllib.error.HTTPError):post('reference')
+        assert calls==[1]
+    finally:server.shutdown();server.server_close();thread.join()

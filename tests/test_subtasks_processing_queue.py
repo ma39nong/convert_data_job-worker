@@ -204,3 +204,18 @@ def test_model_configuration_errors_do_not_retry_forever(tmp_path,monkeypatch,er
         assert result['state']=='needs_attention' and len(calls)==2
         assert queue.active(ws)['attention_reason']==error
     finally:ws.store.lockfile.close()
+
+
+def test_fine_strategy_is_durable_and_legacy_batches_keep_calibrated_default(tmp_path,monkeypatch):
+    ws,ids=workspace(tmp_path);strategies=[]
+    def one(selected,server,**kw):
+        strategies.append(kw['fine_strategy']);return {'episodes':[{'id':selected[0],'state':'ready'}]}
+    monkeypatch.setattr(ws,'process',one)
+    try:
+        b=queue.create(ws,[ids[0]],'fine',provider='qwen',fine_strategy='reference')
+        assert queue.summary(ws)['fine_strategy']=='reference'
+        queue.run(ws,None,b['id']);assert strategies==['reference']
+        b=queue.create(ws,[ids[1]],'fine',provider='qwen');b.pop('fine_strategy');queue.checkpoint(ws,b)
+        queue.run(ws,None,b['id']);assert strategies==['reference','calibrated']
+        with pytest.raises(ValueError,match='用途'):queue.create(ws,[ids[2]],'fine',fine_strategy='invalid')
+    finally:ws.store.lockfile.close()

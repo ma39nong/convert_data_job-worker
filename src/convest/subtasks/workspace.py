@@ -603,7 +603,7 @@ class Workspace:
             atomic_json(proposal_path,proposal)
         return 'ready'
 
-    def process(self,ids,server,mode='fine',retry_namespace=None,provider='doubao',qwen_local_only=False):
+    def process(self,ids,server,mode='fine',retry_namespace=None,provider='doubao',qwen_local_only=False,fine_strategy='calibrated'):
         if mode not in {'coarse','fine'}:raise ValueError('请选择粗阶段或完整细阶段处理')
         from .doubao import Client
         from .style import transition_examples
@@ -628,7 +628,7 @@ class Workspace:
                     results.append({'id':id_,'state':status,'mode':'coarse'});continue
                 if provider=='qwen':
                     from .fine_learned import process_qwen
-                    status=process_qwen(self,ep,current,retry_namespace=retry_namespace,allow_network=not qwen_local_only)
+                    status=process_qwen(self,ep,current,retry_namespace=retry_namespace,allow_network=not qwen_local_only,strategy=fine_strategy)
                     with self.lock:
                         self.queue[id_]={'state':'ready','mode':'fine'};self._checkpoint()
                     results.append({'id':id_,'state':status,'mode':'fine'});continue

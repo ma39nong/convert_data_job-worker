@@ -45,14 +45,14 @@ class Server(ThreadingHTTPServer):
         pending=active(self.workspace)
         if pending and pending['state'] in {'queued','running'}:self.start_processing(resume=pending)
 
-    def start_processing(self,ids=None,mode='fine',resume=None,workers=None,provider='doubao'):
+    def start_processing(self,ids=None,mode='fine',resume=None,workers=None,provider='doubao',fine_strategy='calibrated'):
         from .processing_queue import create,run
         with self.jobs_lock:
             if any(j['state'] in ('running','queued') for j in self.jobs.values()):raise ValueError('已有任务正在处理')
-            batch=resume or create(self.workspace,ids,mode,workers=self.processing_workers if workers is None else workers,provider=provider,retry_policy='until_success')
+            batch=resume or create(self.workspace,ids,mode,workers=self.processing_workers if workers is None else workers,provider=provider,retry_policy='until_success',fine_strategy=fine_strategy)
             job=self.submit(lambda:run(self.workspace,self,batch['id']),lock_store=False)
             self.process_job=job['job']
-            return {**job,'batch_id':batch['id'],'mode':batch['mode'],'provider':batch.get('provider','doubao')}
+            return {**job,'batch_id':batch['id'],'mode':batch['mode'],'provider':batch.get('provider','doubao'),'fine_strategy':batch.get('fine_strategy','calibrated')}
 
     def doubao_status(self):
         return {'enabled': bool(self.doubao_key), 'configured': bool(self.doubao_key),
@@ -335,6 +335,8 @@ class Handler(BaseHTTPRequestHandler):
                 if workflow not in (None,'with_return','without_return'):raise ValueError('无效任务分栏')
                 ids=remaining(self.server.workspace,mode,workflow=workflow) if body.get('all_remaining') is True else body.get('ids')
                 if not isinstance(ids,list):raise ValueError('请选择有效片段')
+                fine_strategy=body.get('fine_strategy','calibrated')
+                if fine_strategy not in {'reference','calibrated'}:raise ValueError('未知细标注用途')
                 provider=body.get('provider','doubao')
                 if provider not in {'doubao','qwen'}:raise ValueError('未知标注模型')
                 if provider=='qwen':
@@ -345,14 +347,15 @@ class Handler(BaseHTTPRequestHandler):
                             ep=self.server.store.episode(id_)
                             if not self.server.workspace.stages(ep)['fine'].get('saved_at'):
                                 reviewed_coarse(self.server.workspace,ep)
-                                from .fine_learned import load_models,compatibility
-                                manifest,_,_=load_models(self.server.store.output)
-                                ok,reason=compatibility(self.server.store.entries[id_],manifest)
-                                if not ok:raise ValueError(reason)
+                                if fine_strategy=='calibrated':
+                                    from .fine_learned import load_models,compatibility
+                                    manifest,_,_=load_models(self.server.store.output)
+                                    ok,reason=compatibility(self.server.store.entries[id_],manifest)
+                                    if not ok:raise ValueError(reason)
                     if not self.server.qwen_status()['configured']:raise ValueError('Qwen 密钥未配置')
                     if any(not in_hand_episode(self.server.store.episode(id_)) for id_ in ids):raise ValueError('Qwen 当前仅支持无放回摘一串')
                 elif not self.server.doubao_key:raise ValueError('豆包连接不可用，请检查启动凭据')
-                return self.send(self.server.start_processing(ids,mode,workers=body.get('workers'),provider=provider))
+                return self.send(self.server.start_processing(ids,mode,workers=body.get('workers'),provider=provider,fine_strategy=fine_strategy))
             if route == '/api/workspace/save':
                 ep=self.server.episode(body['id']);stage=body.get('stage')
                 if stage not in {'coarse','fine'}:raise ValueError('未知标注阶段')

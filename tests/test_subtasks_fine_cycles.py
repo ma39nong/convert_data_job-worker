@@ -37,6 +37,13 @@ def mock_request(monkeypatch,ep,tmp_path,doc,calls,action=None):
 
 
 def test_proposal_coarse_unchanged_adjacent_harvests_preserved_idempotent_save_export(tmp_path,monkeypatch):
+    from convest.subtasks import fine_learned as learned
+    import numpy as np
+    m={'legacy_model_sha256':'old','validation':{},'right_offset_frames':12,'references_sha256':'ref'}
+    monkeypatch.setattr(learned,'load_models',lambda *a:(m,[None]*6,'key'))
+    monkeypatch.setattr(learned,'compatibility',lambda *a:(True,learned.SCENE_NOTE))
+    monkeypatch.setattr(learned,'features',lambda *a:(np.array([0]),np.zeros((1,1))))
+    monkeypatch.setattr(learned,'predict_rounds',lambda *a:[{'phase':i,'cuts':[18 if i==2 else 40],'candidate_cycles':2,'same_count_votes':5,'boundary_votes':[5]} for i in [2,4]])
     ep,store,ws,coarse=setup(tmp_path);calls=[]
     mock_request(monkeypatch,ep,tmp_path,response(ep),calls)
     before=ws.stage_path(ep.id,'coarse').read_bytes();annotation=store.path(ep.id).read_bytes() if store.path(ep.id).exists() else None
@@ -323,4 +330,53 @@ def test_fine_failure_retains_mode_and_old_batch_failures_display_correctly(tmp_
         assert 'mode' not in ws.queue[ep.id]  # display recovery never rewrites historical data
         ws.queue[ep.id]['error']='different failure'
         assert next(e for e in ws.catalog()['episodes'] if e['id']==ep.id)['coarse_state']=='failed'
+    finally:store.lockfile.close()
+
+
+def test_completion_policy_allows_right_margin_missed_tray_and_preserves_coarse(tmp_path):
+    ep,store,ws,coarse=setup(tmp_path);doc=response(ep)
+    try:
+        first=doc['harvests'][0]['cycles'][0]
+        first.update(outcome='delivered',delivery_seconds=1.5,completion_seconds=1.6)
+        second=doc['harvests'][1]['cycles'][0]
+        second.update(outcome='missed_tray',successful=False,delivery_seconds=None,completion_seconds=3.8,
+            observation='送盘但掉在碗边；前面的打滑重抓仍在同一周期')
+        rows=fine_cycles.parse(doc,ep,coarse)
+        assert all(r['label']!='unknown' for r in rows)
+        assert len(rows)==7 and rows[1]['end_frame']==18 and rows[2]['start_frame']==18
+        fine_cycles.validate_alignment(rows,coarse)
+        assert any('碗边' in n for n in fine_cycles.audit_notes(doc,coarse))
+        # The last cycle retains its coarse end even if completion is much earlier.
+        doc['harvests'][0]['cycles'][-1].update(completion_seconds=2.0,delivery_seconds=1.9)
+        assert fine_cycles.parse(doc,ep,coarse)[2]['end_frame']==25
+    finally:store.lockfile.close()
+
+
+@pytest.mark.parametrize('fault',['early','too_late','fake_delivery','wrong_outcome'])
+def test_completion_policy_rejects_premature_cuts_and_false_success(tmp_path,fault):
+    ep,store,ws,coarse=setup(tmp_path);doc=response(ep);c=doc['harvests'][0]['cycles'][0]
+    try:
+        c.update(outcome='delivered',completion_seconds=1.7,delivery_seconds=1.6)
+        if fault=='early':c['completion_seconds']=1.9
+        if fault=='too_late':c.update(completion_seconds=1.1,delivery_seconds=1.1)
+        if fault=='fake_delivery':c.update(outcome='missed_tray',successful=False)
+        if fault=='wrong_outcome':c.update(outcome='missed_tray')
+        with pytest.raises(ValueError):fine_cycles.parse(doc,ep,coarse)
+    finally:store.lockfile.close()
+
+
+def test_new_prompt_retries_preserve_saved_manual_and_do_not_retire_other_v3_drafts(tmp_path,monkeypatch):
+    ep,store,ws,coarse=setup(tmp_path);calls=[]
+    try:
+        mock_request(monkeypatch,ep,tmp_path,response(ep),calls)
+        fine_cycles.process(ws,ep,store.load(ep))
+        p=ws.root/'fine-proposals'/(ep.id+'.json');old=json.loads(p.read_text());old['provenance'].pop('request_policy');atomic_json(p,old)
+        assert ws.archive_obsolete_fine_proposals()==[]
+        assert ws.stages(ep)['fine']['fine_policy_current']
+        assert fine_cycles.process(ws,ep,store.load(ep))=='ready' and len(calls)==2
+        assert json.loads(p.read_text())['provenance']['request_policy']==fine_cycles.REQUEST_POLICY
+        ws.save_stage(ep,'fine',ws.stages(ep)['fine'],confirm_review=True)
+        saved=ws.stage_path(ep.id,'fine').read_bytes()
+        assert fine_cycles.process(ws,ep,store.load(ep))=='preserved' and len(calls)==2
+        assert ws.stage_path(ep.id,'fine').read_bytes()==saved
     finally:store.lockfile.close()

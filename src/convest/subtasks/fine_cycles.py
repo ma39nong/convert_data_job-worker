@@ -9,6 +9,9 @@ from .core import atomic_json, validate_segments
 from .vocabulary import FINE_CYCLE_PROFILE
 
 POLICY='tomato-single-fruit-coarse-range-release-cuts-v3'
+# Keep existing reviewed layers and unselected drafts readable. This request
+# revision changes event semantics, not the fixed coarse-range layer format.
+REQUEST_POLICY='tomato-single-fruit-completion-right-biased-v4'
 PREVIOUS_RELEASE_POLICY='tomato-single-fruit-release-boundaries-v2'
 
 LABELS=['pickup','harvest','adjust','harvest','return']
@@ -90,14 +93,26 @@ def parse(doc,ep,coarse):
             start,stop=round(a*ep.fps),round(b*ep.fps)
             if start!=end or not start<stop<=parent['end_frame']:raise ValueError('Qwen 单颗周期越出粗阶段或存在重叠空缺')
             success=cycle.get('successful')
-            if success is not True and success is not None:raise ValueError('不成功或不确定的动作请标记 successful=null，不能计作成功')
+            outcome=cycle.get('outcome', 'delivered' if success is True else 'uncertain')
+            missed=outcome=='missed_tray' and success is False
+            if not (success is True and outcome=='delivered' or missed or success is None and outcome=='uncertain'):
+                raise ValueError('投放结果须区分 delivered/true、missed_tray/false 和 uncertain/null')
             if type(cycle.get('needs_review')) is not bool or not isinstance(cycle.get('observation'),str):
                 raise ValueError('Qwen 单颗周期缺少观察和复核标记')
             last=cycle_index==len(cycles)-1
-            if success is True and (not number(t) or not a<t<=b or (not last and round(t*ep.fps)!=stop)):
-                raise ValueError('中间单颗须以释放入盘为界；最后一颗保留至粗阶段终点，投放时间须在该段内')
+            completion=cycle.get('completion_seconds',t)
+            if success is True or missed:
+                if not number(completion) or not a<completion<=b:
+                    raise ValueError('单颗边界不能早于确认投放或碗边掉果完成的时刻')
+                if success is True and (not number(t) or not a<t<=completion):
+                    raise ValueError('成功投放必须保留有效投放时间，不能早于实际释放完成就切段')
+                if missed and t is not None:raise ValueError('碗边掉果不应伪称成功入盘，delivery_seconds须为null')
+                if not last and 'completion_seconds' not in cycle and round(completion*ep.fps)!=stop:
+                    raise ValueError('旧格式中间单颗须以释放入盘为界；新格式须明确completion_seconds')
+                if not last and 'completion_seconds' in cycle and stop-round(completion*ep.fps)>max(1,round(.5*ep.fps)):
+                    raise ValueError('投放完成后只允许短暂向右余量，不能延迟到下一颗抓取')
             if success is None and t is not None:raise ValueError('不确定周期不能编造成功投放时间')
-            out.append({'start_frame':start,'end_frame':stop,'label':'harvest' if success else 'unknown','reviewed':False})
+            out.append({'start_frame':start,'end_frame':stop,'label':'harvest' if success is True or missed else 'unknown','reviewed':False})
             end=stop
         if end!=parent['end_frame']:raise ValueError('每轮细阶段必须完整覆盖粗阶段，最后一颗结束于粗阶段终点')
         if h.get('tail') is not None:raise ValueError('不再单独划等待或收尾，末次投放后的时间归最后一颗')
@@ -117,6 +132,8 @@ def audit_notes(analysis,coarse):
         for cycle in cycles:
             if cycle.get('successful') is None:
                 notes.append(f"第{phase}粗阶段 {cycle['start_seconds']:.2f}–{cycle['end_seconds']:.2f}秒为待确认区间，不能计作成功一颗。")
+            elif cycle.get('outcome')=='missed_tray':
+                notes.append(f"第{phase}粗阶段 {cycle['start_seconds']:.2f}–{cycle['end_seconds']:.2f}秒为完整采摘周期，但果实掉在碗边；保留harvest，不计为成功入盘。")
         ref=references.get('first_harvest' if phase==2 else 'second_harvest',{})
         if not ref.get('complete'):continue
         times=[(a+b)/2 for a,b in ref.get('release_intervals_seconds',[])]
@@ -140,10 +157,12 @@ def process(ws,ep,current,*,retry_namespace=None,allow_network=True):
         if proposal_path.exists():
             old=json.loads(proposal_path.read_text())
             if (old['source']==current['source'] and old['base_annotation_revision']==current['revision']
-                and old.get('fine_profile')==FINE_CYCLE_PROFILE and old.get('provenance',{}).get('policy')==POLICY and binding_matches(coarse,old.get('coarse_binding',{}))):return 'preserved'
+                and old.get('fine_profile')==FINE_CYCLE_PROFILE and old.get('provenance',{}).get('policy')==POLICY
+                and old.get('provenance',{}).get('request_policy') in {REQUEST_POLICY,'qwen-local-learned-release-trial-v1'}
+                and binding_matches(coarse,old.get('coarse_binding',{}))):return 'preserved'
     text=prompt(ep,coarse)
-    if retry_namespace:text+='\n失败重试：只返回一个完整 JSON 对象；两轮周期必须连续覆盖给定采摘区间，不确定事件明确标 null，禁止补造成功。'
-    raw,path,digest,cached,elapsed,identity=qwen.video_response(ep,ws.store.output,text,POLICY,
+    if retry_namespace:text+='\n失败重试：只返回完整JSON，两轮连续覆盖固定粗范围；碗边掉果用missed_tray/false且仍是harvest，多次抓取不拆段；不编造事件或时间。'
+    raw,path,digest,cached,elapsed,identity=qwen.video_response(ep,ws.store.output,text,REQUEST_POLICY,
         retry_namespace=retry_namespace,allow_network=allow_network)
     content=raw['choices'][0]['message'].get('content','').strip()
     if content.startswith('```') and content.endswith('```'):
@@ -154,10 +173,10 @@ def process(ws,ep,current,*,retry_namespace=None,allow_network=True):
     from .fine_local import analyze
     local_report=analyze(ep,coarse,{'segments':rows,'model_analysis':analysis})
     analysis['review_notes'].extend(local_report['notes'])
-    provenance={'fine_local_evidence':local_report,'provider':'qwen','model':qwen.MODEL,'policy':POLICY,'model_analysis':analysis,
+    provenance={'fine_local_evidence':local_report,'provider':'qwen','model':qwen.MODEL,'policy':POLICY,'request_policy':REQUEST_POLICY,'model_analysis':analysis,
         'source':identity,'cached':cached,'elapsed_seconds':elapsed,'network_requests':int(not cached),
         'requests':[{'key':digest,'cached':cached,'usage':raw.get('usage',{})}]}
-    warning='Qwen 单颗细草稿：首颗从粗起点开始，中间以释放入盘为界，末颗保留至粗终点；不单独拆等待或收尾，每颗 prompt 相同，仍需人工审核。'
+    warning='Qwen 单颗细草稿 v4：粗范围不变，确认投放完成后切段，可稍晚不可提前；重抓不拆段，碗边掉果保留采摘周期并说明；每颗 prompt 相同，仍需人工审核。'
     if any(r['label']=='unknown' for r in rows):warning+=' 存在无法确认的周期，已标待确认，不计为成功一颗。'
     with ws.lock,ws.store.lock:
         fresh=ws.store.load(ep)

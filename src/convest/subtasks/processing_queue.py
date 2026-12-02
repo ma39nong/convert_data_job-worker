@@ -142,7 +142,7 @@ def run(ws,server,batch_id):
             batch.update(state='completed',current_ids=[],current_id=None,next_retry_at=None)
             break
         # Credentials and source identity cannot be repaired by repeated paid calls.
-        fatal=[batch['results'][i].get('error','') for i in pending if any(x in batch['results'][i].get('error','') for x in ('HTTP 401','HTTP 403','密钥未配置','来源已变化','来源变化'))]
+        fatal=[batch['results'][i].get('error','') for i in pending if any(x in batch['results'][i].get('error','') for x in ('HTTP 401','HTTP 403','密钥未配置','来源已变化','来源变化','本地学习模型','与本地模型不一致','参考数据与模型','本地模型不一致','模型关节特征'))]
         if fatal:
             batch.update(state='needs_attention',attention_reason=fatal[0],next_retry_at=None)
             break

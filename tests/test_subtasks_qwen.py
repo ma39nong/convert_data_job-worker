@@ -71,8 +71,8 @@ def test_qwen_coarse_has_no_doubao_calls_and_preserves_saved_results(tmp_path,mo
         before=ws.stage_path(ep.id,'coarse').read_bytes()
         assert ws.process([ep.id],server,mode='coarse',provider='qwen')['episodes'][0]['state']=='preserved'
         assert calls==[ep.id] and ws.stage_path(ep.id,'coarse').read_bytes()==before
-        from convest.subtasks import fine_cycles
-        monkeypatch.setattr(fine_cycles,'process',lambda *a,**kw:'ready')
+        from convest.subtasks import fine_learned
+        monkeypatch.setattr(fine_learned,'process_qwen',lambda *a,**kw:'ready')
         assert ws.process([ep.id],server,provider='qwen',mode='fine')['episodes'][0]['state']=='ready'
     finally:store.lockfile.close()
 

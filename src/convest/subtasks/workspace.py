@@ -292,6 +292,8 @@ class Workspace:
             organized=registry(self)
             from .processing_queue import active
             last_batch=active(self) or {}
+            from .fine_learned import model_scope,compatibility,METHOD
+            learned_manifest,learned_key=model_scope(self.store.output)
             groups={};episodes=[]
             for entry in self.store.entries.values():
                 if entry['id'] in organized['retired']:continue
@@ -347,6 +349,10 @@ class Workspace:
                 timing_prov=proposal.get('provenance',{}) if rough_ready and not saved['coarse'] else {}
                 item['timing_conflict']=any('模型投放时间' in n for n in timing_prov.get('local_boundary_review_notes',[]))
                 item['timing_resolution']=bool(timing_prov.get('visual_timing_resolution'))
+                learned_prov=(fine_proposal or {}).get('provenance',{})
+                item['fine_learned_ready']=bool(fine_proposal_ready and learned_prov.get('request_policy')==METHOD and learned_prov.get('local_learning',{}).get('model_manifest_sha256')==learned_key)
+                item['fine_learned_supported'],item['fine_learned_reason']=compatibility(entry,learned_manifest)
+                item['fine_learned_eligible']=bool(item['fine_learned_supported'] and entry['variant']=='normal' and saved['coarse'] and not saved['fine'] and not item['fine_learned_ready'])
                 item['local_calibrated']=bool(timing_prov.get('local_boundary_refinement'))
                 item['local_calibration_eligible']=bool(rough_ready and not saved['coarse'] and entry['variant']=='normal' and not item['local_calibrated'] and [r.get('label') for r in proposal.get('segments',[])]==['pickup','harvest','adjust','harvest','return'])
                 if status=='waiting_normal':item['error']=dependency['reason']
@@ -371,7 +377,9 @@ class Workspace:
                 item['media_profile']=media_profile(item['remote_directory'])
                 item['superseded_by']=roi.get((item['variant'],recording_key(item))) if item['media_profile']=='original_three' else None
                 item['superseded']=bool(item['superseded_by'])
-                if item['superseded'] or item['archived'] or item['workflow']!='without_return':item['local_calibration_eligible']=False
+                if item['superseded'] or item['archived'] or item['excluded'] or item['workflow']!='without_return':
+                    item['local_calibration_eligible']=False
+                    item['fine_learned_eligible']=False
             for group in groups.values():
                 rows=[e for e in episodes if e['directory_id']==group['id']]
                 group['workflow']=workflow_group(group['path'])
@@ -619,8 +627,8 @@ class Workspace:
                         self.queue[id_]={'state':'ready','mode':'coarse'};self._checkpoint()
                     results.append({'id':id_,'state':status,'mode':'coarse'});continue
                 if provider=='qwen':
-                    from .fine_cycles import process
-                    status=process(self,ep,current,retry_namespace=retry_namespace,allow_network=not qwen_local_only)
+                    from .fine_learned import process_qwen
+                    status=process_qwen(self,ep,current,retry_namespace=retry_namespace,allow_network=not qwen_local_only)
                     with self.lock:
                         self.queue[id_]={'state':'ready','mode':'fine'};self._checkpoint()
                     results.append({'id':id_,'state':status,'mode':'fine'});continue

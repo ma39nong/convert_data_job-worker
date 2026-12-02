@@ -288,6 +288,14 @@ class Handler(BaseHTTPRequestHandler):
                 job=self.server.submit(lambda:refine_batch(self.server.workspace,ids,self.server.progress),lock_store=False)
                 self.server.local_job=job['job']
                 return self.send(job)
+            if route == '/api/workspace/refine-fine-learned':
+                from .fine_learned import run_batch
+                ids=body.get('ids')
+                if not isinstance(ids,list) or not 1<=len(ids)<=1000 or any(not isinstance(i,str) for i in ids) or len(ids)!=len(set(ids)) or any(i not in self.server.store.entries for i in ids):
+                    raise ValueError('请选择本地细阶段校准的有效片段')
+                job=self.server.submit(lambda:run_batch(self.server.workspace,ids,self.server.progress),lock_store=False)
+                self.server.local_job=job['job']
+                return self.send(job)
             if route == '/api/workspace/discard-qwen-fine':
                 return self.send({'result':self.server.workspace.discard_qwen_fine(body['id'],body.get('proposal_key'))})
             if route == '/api/workspace/audit-fine-local':
@@ -335,7 +343,12 @@ class Handler(BaseHTTPRequestHandler):
                         from .fine_cycles import reviewed_coarse
                         for id_ in ids:
                             ep=self.server.store.episode(id_)
-                            if not self.server.workspace.stages(ep)['fine'].get('saved_at'):reviewed_coarse(self.server.workspace,ep)
+                            if not self.server.workspace.stages(ep)['fine'].get('saved_at'):
+                                reviewed_coarse(self.server.workspace,ep)
+                                from .fine_learned import load_models,compatibility
+                                manifest,_,_=load_models(self.server.store.output)
+                                ok,reason=compatibility(self.server.store.entries[id_],manifest)
+                                if not ok:raise ValueError(reason)
                     if not self.server.qwen_status()['configured']:raise ValueError('Qwen 密钥未配置')
                     if any(not in_hand_episode(self.server.store.episode(id_)) for id_ in ids):raise ValueError('Qwen 当前仅支持无放回摘一串')
                 elif not self.server.doubao_key:raise ValueError('豆包连接不可用，请检查启动凭据')

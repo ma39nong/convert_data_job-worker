@@ -192,3 +192,15 @@ def test_continuous_retry_can_stop_and_does_not_repeat_credential_failures(tmp_p
         batch=queue.create(ws,[ids[0]],'fine',retry_policy='until_success');r=queue.run(ws,None,batch['id'])
         assert r['state']=='needs_attention' and len(calls)==2
     finally:ws.store.lockfile.close()
+
+
+@pytest.mark.parametrize('error',['本地学习模型不可用：文件缺失','机器人类型与本地模型不一致'])
+def test_model_configuration_errors_do_not_retry_forever(tmp_path,monkeypatch,error):
+    ws,ids=workspace(tmp_path);calls=[]
+    monkeypatch.setattr(ws,'process',lambda selected,server,**kw:(calls.append(selected[0]) or {'episodes':[{'id':selected[0],'state':'failed','error':error}]}))
+    try:
+        batch=queue.create(ws,[ids[0]],'fine',retry_policy='until_success')
+        result=queue.run(ws,None,batch['id'])
+        assert result['state']=='needs_attention' and len(calls)==2
+        assert queue.active(ws)['attention_reason']==error
+    finally:ws.store.lockfile.close()

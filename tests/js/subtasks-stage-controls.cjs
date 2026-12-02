@@ -1,0 +1,11 @@
+const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict');
+const source=fs.readFileSync('src/convest/subtasks/static/app.js','utf8'),html=fs.readFileSync('src/convest/subtasks/static/index.html','utf8'),nodes={};
+const c={state:{processMode:'coarse',mode:'coarse',workflow:'without_return',variant:'normal',processProvider:'qwen',fineDraftClearAvailable:true,catalog:{episodes:[]},episode:{id:'x'},stages:{coarse:{},fine:{processing_warning:'只有细阶段的单颗提示'}}},$:id=>nodes[id]??=( {hidden:false,textContent:''}),localCalibrationRows:()=>[{}]};vm.createContext(c);
+for(const name of ['renderStageControls','stageReviewMessage'])vm.runInContext(source.split('\n').find(l=>l.startsWith('function '+name+'(')),c);
+c.renderStageControls();for(const id of ['fineLearnedCurrent','fineLearnedPackage','fineLearnedRemaining','discardQwenFine','fineLocalCurrent','fineCalibrationHint','processFineCurrent'])assert.equal(nodes[id].hidden,true,id);assert.equal(nodes.localCalibrateRemaining.hidden,false);assert.equal(nodes.coarseCalibrationHint.hidden,false);assert.match(nodes.processRemaining.textContent,/粗阶段/);assert.match(c.stageReviewMessage(),/当前审核粗阶段/);assert(!c.stageReviewMessage().includes('单颗提示'));
+c.state.processMode='fine';c.state.mode='fine';c.renderStageControls();for(const id of ['localCalibrateRemaining','localCalibrateCurrent','coarseCalibrationHint'])assert.equal(nodes[id].hidden,true,id);for(const id of ['fineLearnedCurrent','fineCalibrationHint','discardQwenFine','fineLocalCurrent'])assert.equal(nodes[id].hidden,false,id);assert.match(nodes.processRemaining.textContent,/细阶段/);assert.match(nodes.reprocessCurrent.textContent,/细阶段/);assert.equal(c.stageReviewMessage(),'只有细阶段的单颗提示');
+c.state.mode='coarse';c.renderStageControls();assert.equal(nodes.fineLocalCurrent.hidden,true);assert.match(c.stageReviewMessage(),/当前审核粗阶段/);
+c.state.variant='speedup';c.renderStageControls();assert.equal(nodes.fineLearnedCurrent.hidden,true);assert.equal(nodes.localCalibrateCurrent.hidden,true);
+for(const id of ['fineCalibrationHint','coarseCalibrationHint'])assert(html.includes(`id="${id}"`));
+assert(source.includes("if(state.mode==='fine'&&fine?.fine_profile==="));
+console.log('stage controls: coarse/fine scope, labels, hint isolation, editor mode, speedup visibility passed');

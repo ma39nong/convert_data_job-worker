@@ -26,3 +26,6 @@
 
 /* Stage-specific controls must stay hidden even inside flex containers. */
 [hidden]{display:none!important}
+
+/* Keep key entry readable without exposing the saved credential. */
+#qwenConfigDialog input{width:100%;margin:8px 0 12px}#qwenConfigDialog .block{display:block}

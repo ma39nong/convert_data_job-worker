@@ -22,6 +22,28 @@ def configured():
     try:return bool(KEY_PATH.read_text().strip())
     except OSError:return False
 
+
+def save_api_key(value):
+    """Persist only to the local user's private file; never return or log the key."""
+    import os
+    import tempfile
+    if not isinstance(value,str):raise ValueError('请输入 Qwen API Key')
+    value=value.strip()
+    if not 16<=len(value)<=4096 or any(ord(c)<33 or ord(c)>126 for c in value):
+        raise ValueError('API Key 格式无效，请粘贴完整密钥，不要包含空格或换行')
+    temporary=None
+    try:
+        KEY_PATH.parent.mkdir(parents=True,exist_ok=True,mode=0o700)
+        fd,name=tempfile.mkstemp(prefix='.qwen-key-',dir=KEY_PATH.parent);temporary=Path(name)
+        with os.fdopen(fd,'w') as stream:
+            os.fchmod(stream.fileno(),0o600);stream.write(value+'\n');stream.flush();os.fsync(stream.fileno())
+        os.replace(temporary,KEY_PATH)
+    except OSError:
+        raise ValueError('Qwen 密钥保存失败，请检查本机配置目录权限') from None
+    finally:
+        if temporary is not None:temporary.unlink(missing_ok=True)
+    return {'configured':True}
+
 def number(value):
     return type(value) in (int,float) and math.isfinite(value)
 
@@ -157,7 +179,7 @@ def video_response(ep,output,prompt,policy,*,retry_namespace=None,allow_network=
     if cached:raw=json.loads((path if path.exists() else raw_path).read_text())
     else:
         if not allow_network:raise ValueError('本地恢复未找到同源原始响应，已阻止 API 调用')
-        if not configured():raise ValueError('Qwen 密钥未配置，请检查本机安全密钥文件')
+        if not configured():raise ValueError('Qwen 密钥未配置，请点击页面上方的 Qwen API 配置')
         key=KEY_PATH.read_text().strip()
         content=[{'type':'video_url','video_url':{'url':'data:video/mp4;base64,'+base64.b64encode(video.read_bytes()).decode()}},
                  {'type':'text','text':prompt}]

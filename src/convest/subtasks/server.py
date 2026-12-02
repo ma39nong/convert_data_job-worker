@@ -59,8 +59,8 @@ class Server(ThreadingHTTPServer):
                 'model': self.doubao_model}
 
     def qwen_status(self):
-        from .qwen import configured, MODEL
-        return {'configured':configured(),'model':MODEL,'modes':['coarse','fine'],'workflows':['without_return']}
+        from .qwen import configured, MODEL, ENDPOINT
+        return {'configured':configured(),'model':MODEL,'endpoint':ENDPOINT,'modes':['coarse','fine'],'workflows':['without_return']}
 
     def progress(self, done, total):
         from .processing_queue import summary
@@ -119,6 +119,8 @@ class Handler(BaseHTTPRequestHandler):
         if not self.host_ok(): return self.send({'error': 'Invalid host'}, 403)
         route = urlsplit(self.path); q = parse_qs(route.query)
         try:
+            if route.path == '/api/qwen/config':
+                return self.send({'qwen':self.server.qwen_status()})
             if route.path == '/api/bootstrap':
                 from .processing_queue import summary
                 from .template import IN_HAND_POLICY
@@ -239,6 +241,12 @@ class Handler(BaseHTTPRequestHandler):
             if not 0 < length <= 2_000_000: raise ValueError('请求大小无效')
             body = json.loads(self.rfile.read(length)); route = urlsplit(self.path).path
             store = self.server.store
+            if route == '/api/qwen/config':
+                from .qwen import save_api_key
+                with self.server.jobs_lock:
+                    if any(j['state'] in {'queued','running'} for j in self.server.jobs.values()):raise ValueError('请等待当前任务完成后修改 API 配置')
+                    save_api_key(body.get('api_key'))
+                return self.send({'qwen':self.server.qwen_status(),'saved':True,'connection_tested':False})
             if route == '/api/workspace/speedup-sync':
                 return self.send({'sync':self.server.speedup_sync.start(body.get('workflow'))})
             syncing=getattr(self.server.workspace,'syncing_ids',set())

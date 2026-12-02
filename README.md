@@ -211,7 +211,13 @@ unset TASK_QWEN_KEY
 
 ### 在新电脑安装本地校准模型
 
-模型权重独立分发，不随 Git 提交。模型包必须包含 `current.json` 和清单引用的全部 `.npz` 数值模型。请从维护者取得整个包；只复制 JSON 或只克隆仓库不足以启用校准。
+模型权重通过 [GitHub Releases：番茄细阶段校准模型 v1](https://github.com/ma39nong/convert_data_job-worker/releases/tag/tomato-fine-calibration-v1) 分发，不进入源码 Git 历史。
+
+- [下载模型包 tomato-fine-calibration-v1.zip](https://github.com/ma39nong/convert_data_job-worker/releases/download/tomato-fine-calibration-v1/tomato-fine-calibration-v1.zip)
+- [下载 SHA256SUMS 校验清单](https://github.com/ma39nong/convert_data_job-worker/releases/download/tomato-fine-calibration-v1/SHA256SUMS)
+- [查看模型说明及适用范围](https://github.com/ma39nong/convert_data_job-worker/releases/download/tomato-fine-calibration-v1/MODEL_CARD.txt)
+
+在同一目录保存压缩包、`MODEL_CARD.txt` 和 `SHA256SUMS`，执行 `sha256sum -c SHA256SUMS` 检查下载完整性。解压后应有 `current.json`、6个 `.npz` 和模型说明；不要把整个 ZIP 当作模型目录，也不要只复制 JSON。只克隆仓库不足以启用校准。使用本模型请检出 `subtasks-data-convert` 分支，`main` 分支的转换工具不等同于标注 UI。
 
 将模型包放入 `<output>/fine-learned-models/`，或在启动服务前指定独立位置：
 
@@ -232,6 +238,20 @@ export SUBTASKS_FINE_MODEL_DIR=/absolute/path/to/fine-release-model
 `--reference` 必须使用与原模型匹配的无放回采摘参考包；目标目录应尚不存在。导出仅包含数值模型、参数、版本、结构约定和 SHA 清单，不包含视频、人工标注或 API 凭据。不要用不匹配的参考包重新定义模型适用范围。
 
 新包和新电脑按 LeRobot 版本、机器人类型、30fps、关节名称及顺序、相机名称/尺寸/帧率及无放回任务类型检查，不再逐个登记本机缓存目录。界面显示不兼容原因或“结构兼容”。**结构兼容不能证明相机安装位置和场景相同，也不保证标注精度**；更换机器人设备、相机位置或左右腕视角后，应先试标并人工复核，再批量处理。原有人工保存结果始终保留。
+
+### 更换采摘对象或其他任务时怎么办
+
+**本仓库当前这套标注流程专用于番茄，尚未实现通用任务切换。** 上述 Release 是番茄逐颗投放分界的校准模型，不是通用视频模型。不能把其他任务放进番茄目录、修改清单或只替换任务名称来套用它。相同机器人和相机规格也不能证明不同任务适用。
+
+新任务应单独建立任务定义和模型版本：
+
+1. 定义粗/细标签、各段英文 prompt、动作完成条件及分界规则。例如番茄的“投放入盘后切段”不能直接用于拧螺丝或搬箱子。
+2. 适配任务对应的提示词、标签词表、解析/校验和 UI 文案。当前 Qwen 粗细提示词与五阶段约束均为番茄规则，不能仅上传新视频。
+3. 先人工标注一小批代表性视频作为参考与独立验证样本。可先为新任务开发人工标注或模型草稿流程，并停用番茄校准；这不是当前页面已提供的通用切换选项。
+4. 若仍需要本地自动校准，按新任务的动作/视频特征训练并验证独立模型，再发布新的模型包与适用范围。不能仅换参考包重新导出旧番茄权重来代替训练。
+5. 新任务使用独立审核工作区、模型目录与 Release，保留番茄任务现有标注和模型。先小批审核确认边界质量，再扩大处理范围。
+
+可复用本工程的视频显示、来源校验、审核保存和导出框架；任务标签、边界判据、模型输入特征和后处理逻辑需要逐项核对。更换电脑主要是部署问题，更换任务则需要任务适配和重新验证。
 
 本地学习会保留被替换草稿的历史；模型分歧仍需结合视频判断。看完全部细段后，点击 **“审核通过并保存导出细阶段”**。不要为了消除提示而直接确认没看过的片段。
 

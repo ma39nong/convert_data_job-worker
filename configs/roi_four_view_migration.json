@@ -1,0 +1,64 @@
+{
+  "schema_version": 1,
+  "source_repository": "https://github.com/LTT-BIT/tomato-openpi",
+  "source_commit": "5b5c350342be8823c967172af809d93e4d04778a",
+  "source_branch_at_implementation": "tomato-visual-memory",
+  "destination_branch": "roi-four-view",
+  "destination_base": "93fd227072e67168e87f7b825ec5d4513a1dc43d",
+  "source_files": {
+    "scripts/tomato_full_block_roi.py": "4eb7090e6f60da65f196252954fb012261aea4f16eae49893588504a87592f59",
+    "scripts/tomato_offline_roi.py": "0944d2c6e57226bb1de85cbcd8ed23bbd1fd7fa87cfdbcb93c2cf2c527d1d97e",
+    "scripts/tomato_roi_locator.py": "553806bd0ba857b8650640e526ddc0a71eb441e388c98823260afa26b927ee97",
+    "scripts/tomato_repair_locator.py": "05d9d66d97b1cade598f04958c613f0c107623fbc41dea7b4c848dfc0da4ba0a"
+  },
+  "algorithm_version": "full-block-right-truss-180-v1",
+  "image_profiles": [
+    "baseline",
+    "lanczos4_unsharp065_sigma085_crf14_v1"
+  ],
+  "state_action_unchanged": true,
+  "depth_used": false,
+  "automatic_training": false,
+  "weights_in_git": false,
+  "validation": {
+    "pipeline_functions_unchanged": [
+      "render_crop",
+      "sha",
+      "save",
+      "inventory",
+      "select_datasets",
+      "freeze",
+      "gap",
+      "interaction",
+      "detect",
+      "coordinates",
+      "export"
+    ],
+    "geometry_unchanged": [
+      "union",
+      "plan_windows"
+    ],
+    "detector_unchanged": [
+      "make_locator_model",
+      "RgbLocator"
+    ],
+    "role_merging_unchanged": [
+      "merge_detections"
+    ],
+    "actual_model_cpu_smoke": {
+      "images": 1,
+      "model_weights_modified": false,
+      "training_started": false,
+      "predictions": 0
+    },
+    "source_commit": "5b5c350",
+    "tests_passed": 14,
+    "protected_wip_files_unchanged": 14,
+    "live_branch": "subtasks-data-convert"
+  },
+  "intentional_changes": [
+    "package-relative imports; remove openpi dependency and unused state selector",
+    "explicit model/primary-model paths with receipt SHA verification",
+    "optional shared group on derived outputs only"
+  ]
+}

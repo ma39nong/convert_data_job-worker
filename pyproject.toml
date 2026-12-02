@@ -16,7 +16,10 @@ training = ["pyarrow==19.0.1", "av==14.2.0", "scipy>=1.13,<2", "numba>=0.60,<1"]
 preview = ["opencv-python-headless>=4.8"]
 annotation = ["pyarrow==19.0.1", "av==14.2.0", "scipy>=1.13,<2"]
 
+roi = ["av==14.2.0", "scipy>=1.13,<2", "opencv-python-headless>=4.8", "Pillow>=10", "torch>=2.7,<3", "torchvision>=0.22,<1"]
+
 [project.scripts]
+roi-four-view = "convest.roi.pipeline:main"
 bag-worker = "bag_worker.cli:main"
 convert-worker = "convest.cli:main"
 ingest-worker = "convest.ingest.cli:main"
@@ -35,3 +38,5 @@ testpaths = ["tests"]
 "convest.gui" = ["static/*.html", "static/*.css", "static/*.js", "static/*.png"]
 
 "convest.subtasks" = ["static/*.html", "static/*.css", "static/*.js", "qwen_prompt.txt"]
+
+"convest.roi" = ["LICENSE"]

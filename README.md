@@ -8,6 +8,10 @@
 
 处理阶段原始数据以只读方式访问；采集端daily模式在服务器备份核验通过后释放本机原始副本。裁剪、转换和校验均可独立运行，也可通过可恢复的本地 job 串联执行。
 
+## 三路 RGB → 四路 ROI 数据包
+
+`roi-four-view`（或 `python -m convest.roi`）统一提供离线定位、时序稳定裁剪、可选轻度清晰化及增量发布，不依赖动作训练仓库。基础配置与清晰化配置在同一 `roi-four-view` 分支维护。原始数据只读，第四路始终使用当前帧像素，坐标可用前后帧；不代表在线因果定位已验证。安装、模型参数、复核与发布约束见 [四路 ROI 说明](docs/roi-four-view.md)。
+
 ## LeRobot 粗细阶段标注（试用）
 
 新增独立的阶段预标注与人工审核入口 `./scripts/start_subtasks.sh --root /本地LeRobot数据或缓存 --output outputs/subtasks/review`，默认端口 8766。支持三相机视频、粗细阶段时间轴、JSON 历史和 normal→speedup 来源帧映射。JEV 视觉识别需显式启用并在服务端配置凭据；本地样例检索仅为辅助试验。详见 [阶段标注说明](docs/subtasks.md)及 [验证与限制](docs/subtasks-validation.md)。

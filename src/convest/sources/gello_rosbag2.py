@@ -118,10 +118,17 @@ def load_collection_state(path, time_map=None):
     time_map = time_map if time_map is not None else load_compact_time_map(path)
     state_path = path / "collection_state.json"
     if state_path.is_file():
-        return json.loads(state_path.read_text()), time_map, state_path.name
+        state=json.loads(state_path.read_text())
+        from .dagger_rosbag_lifecycle import has_dagger_evidence
+        if state.get('adapter')=='dagger-rosbag-postflight-v1' or has_dagger_evidence(path):
+            from .dagger_rosbag_lifecycle import load_dagger_state
+            state=load_dagger_state(path)
+        return state, time_map, state_path.name
     source_state_path = path / "source_collection_state.json"
     if not source_state_path.is_file():
-        raise FileNotFoundError(f"Missing collection_state.json: {path}")
+        from .dagger_rosbag_lifecycle import load_dagger_state
+        state=load_dagger_state(path)
+        return state, time_map, 'episode.json' if (path/'episode.json').is_file() else 'recording.json'
     if time_map is None:
         raise ValueError(f"source_collection_state.json requires trim_report.json: {path}")
     state = json.loads(source_state_path.read_text())
@@ -194,6 +201,7 @@ def discover(root):
     results = []
     for metadata in sorted(paths, key=natural_key):
         path = metadata.parent
+        state = {}
         try:
             time_map = load_compact_time_map(path)
             subtask_annotation = load_subtasks(path)
@@ -240,6 +248,11 @@ def discover(root):
                         "eligibility_source": eligibility_source,
                         "source_time_adapter": source_time_adapter,
                         "bytes": sum(p.stat().st_size for p in path.glob("*.db3"))})
+        if state.get('adapter')=='dagger-rosbag-postflight-v1':
+            adapter=dict(results[-1].get('source_time_adapter') or {'kind':'dagger_rosbag_lifecycle'})
+            adapter['lifecycle_state_file']=state_file
+            adapter['action_sources']=state.get('validation_report',{}).get('action_sources',{})
+            results[-1]['source_time_adapter']=adapter
     if not results:
         raise ValueError(f"No ROS2 bag metadata found under {root}")
     return results
@@ -363,6 +376,8 @@ class Bag:
                     if serialization != "cdr":
                         raise ValueError(f"Unsupported serialization {serialization}")
                     self.topics.setdefault(topic, []).append((db, ident, kind))
+            from .dagger_rosbag_lifecycle import install_hand_aliases
+            install_hand_aliases(self)
             return self
         except BaseException:
             self.stack.close()
@@ -384,6 +399,9 @@ class Bag:
             ):
                 time = sample_timestamp(header_ns(payload), received, kind, self.compact_time_map)
                 value = (db, row_id) if image else self.store.deserialize_cdr(payload, kind)
+                if topic in getattr(self,'dagger_hand_aliases',{}):
+                    from .dagger_rosbag_lifecycle import legacy_hand_message
+                    value=legacy_hand_message(value,self.dagger_hand_aliases[topic])
                 yield (time, value, received) if include_receive else (time, value)
 
     def image(self, reference):

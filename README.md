@@ -598,3 +598,11 @@ python scripts/check_rgb_source.py --dataset /path/to/dataset --output outputs/n
 ```
 
 该抽查报告 MAE/PSNR，不新增质量门槛，也不将有损 RGB 宣称为逐像素无损。清洗与 30 Hz 对齐本来就会删除等待段、丢弃未选中的高频消息或重复低频图像；LeRobot 不是所有 ROS 话题的逐消息备份，原始 rosbag 的服务器备份保留；采集端daily模式在备份核验后释放本机副本。执行来源比较需要当时的清洗包仍可访问；自动接收器在删除中间包前完成比较并归档结果。
+
+### DAgger rosbag 完成证据与源数据验收（2026-11-30）
+
+接收/就绪检查可读取独立 `recording.json`、归并在 `episode.json` 的报告及本程序派生的 `collection_state.json`。所有DAgger输入须实际验收SQLite、计数、源时间、图像/关节结构和已接受控制流；COMPLETE标签不能替代验收。来源文件照常纳入稳定快照和完整内容哈希，工作副本、裁剪输出继续保留原始生命周期证据与源时间映射，原始包不改写。
+
+旧合并58D流只提供两手已提交目标的逻辑视图，不把其臂部数值当作网关后目标。没有真实网关接受数据时拒绝准入。网关明确inactive的手臂沿用原有保持语义，验收不补造目标。
+
+`convest/sources/dagger_rosbag_lifecycle.py` 与部署仓库、独立转换器使用同一份实现，须同步发布。旧报告在bag外时，先用部署仓库离线工具 `--run-directory ... --write` 补验并生成自包含旁车文件。路由仍须匹配实际采集模态：RGB旧包不会被伪造成含深度/触觉的多模态样本。MCAP不进入此sqlite适配路径。

@@ -15,7 +15,9 @@ def pair_path(spec,batch):
 
 def variant_destination(spec,batch,variant):
     from convest.native.training import training_root
-    return training_root(spec['task'],variant)/batch['group']/batch['id']
+    task=spec['task']
+    if task.get('training_path_format')!='configured-root-v1':task={**task,'training_path_format':'tier-v1'}
+    return training_root(task,variant)/batch['group']/batch['id']
 
 
 def archive_key(spec,state,batch):

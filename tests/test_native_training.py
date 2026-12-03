@@ -37,8 +37,10 @@ def test_actual_native_to_both_tiers(tmp_path,monkeypatch,robot,dim,fps):
 
 def test_paths_and_unsupported_rates(tmp_path):
     task={'normal_root':'/train/normal/scene','speedup_root':'/train/speedup/scene','training_fps':20}
-    assert str(training.training_root(task,'normal'))=='/train/normal/20hz/scene'
-    assert str(training.training_root(task,'speedup'))=='/train/speedup/20hz/scene'
+    assert str(training.training_root(task,'normal'))=='/train/normal/scene'
+    assert str(training.training_root(task,'speedup'))=='/train/speedup/scene'
+    old={**task,'training_path_format':'tier-v1'}
+    assert str(training.training_root(old,'normal'))=='/train/normal/20hz/scene'
     for fps in (0,15,True,'20'):
         with pytest.raises(ValueError):training.build_pair(tmp_path/'source',tmp_path/'out',fps)
 
@@ -72,7 +74,7 @@ def test_materialized_delivery_cleanup_and_rate_paths(aligned_spec):
         assert batch['training_pair']['fps']==20 and set(batch['training_receipts'])=={'normal','speedup'}
         for variant in ('normal','speedup'):
             target=Path(batch['training_receipts'][variant]['receipt']['destination'])
-            assert '/'+variant+'/20hz/' in str(target)
+            assert '/'+variant+'/scene/' in str(target)
             assert (target/'videos/payload').exists()
         native_worker.tick(spec,capture,archive)
         state=native_worker.load(spec);batch=state['batches'][0];assert batch['released']
@@ -87,7 +89,7 @@ def test_single_variant_failure_keeps_local_and_retry_does_not_resend_normal(ali
     original=transport.transfer;calls=[];fail=[True]
     def flaky(*a,**kw):
         calls.append(str(a[2]))
-        if '/speedup/20hz/' in str(a[2]) and fail[0]:raise OSError('offline')
+        if '/speedup/scene/' in str(a[2]) and fail[0]:raise OSError('offline')
         return original(*a,**kw)
     monkeypatch.setattr(transport,'transfer',flaky)
     with context(spec['capture']) as capture,raw_archive.context(spec) as archive:
@@ -97,7 +99,7 @@ def test_single_variant_failure_keeps_local_and_retry_does_not_resend_normal(ali
         assert (Path(batch['path'])/'episodes/000000/dataset/videos/payload').exists()
         fail[0]=False;native_worker.tick(spec,capture,archive)
         batch=native_worker.load(spec)['batches'][0];assert batch['released']
-        normals=[p for p in calls if '/normal/20hz/' in p and '/.alignment-audits/' not in p]
+        normals=[p for p in calls if '/normal/scene/' in p and '/.alignment-audits/' not in p]
         assert len(normals)==1
 
 

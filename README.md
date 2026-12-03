@@ -880,5 +880,5 @@ python scripts/check_rgb_source.py --dataset /path/to/dataset --output outputs/n
 `native_indexed_v2`原生流程。新任务默认原生，历史保存设置继续旧模式；新格式接入
 录制端与成品两套核验，不要求DAgger标注/接管规则。首次使用新版运行
 `./scripts/setup_native_runtime.sh`，旧转换环境不升级。202保存原始MCAP和原生LeRobot母本；右侧选择30/20/10Hz训练对齐，实际生成并保存
-对应频率的normal/speedup。训练目录按频率隔离，202母本不随档位改变。
+对应频率的normal/speedup。训练目录直接使用所配置路径，不自动加入Hz目录；换档时可自行选择存储目录，202母本不随档位改变。
 操作与边界见[GUI说明](docs/gui.md)和[MCAP/原生格式说明](docs/mcap-input.md)。

@@ -312,10 +312,8 @@ function renderPreviews() {
   if(nativeMode(t)) {
     $("data-preview").textContent=(t.lerobot_root||"")+"/native-indexed-v2/{类别}/archive-{来源指纹}/";
     if(t.materialize_training !== false) {
-      const hz=String(t.training_fps||30)+"hz";
       for(const [id,key,variant] of [["normal-preview","normal_root","normal"],["train-preview","speedup_root","speedup"]]){
-        const parts=(t[key]||"").replace(/\/+$/,"").split("/");const scene=parts.pop();
-        $(id).textContent=parts.join("/")+"/"+hz+"/"+scene+"/{类别}/{批次}/";
+        $(id).textContent=(t[key]||"").replace(/\/+$/,"")+"/{类别}/{批次}/";
       }
       $("oss-transit-content").textContent="按所选"+(t.training_fps||30)+"Hz分别交付normal和speedup；沿用已保存的OSS中转与最终根目录，完整验收后清理中转。";
     }
@@ -1003,6 +1001,14 @@ function alignDestinationRows() {
     });
   };
   sync(first, wide && sameExpansion(first));
+  const batch = $("batch-size-settings"), rate = $("training-rate-settings");
+  batch.style.marginTop = "";
+  rate.style.marginTop = "";
+  if (wide && sameExpansion(first) && sameExpansion(second) && batch.getClientRects().length && rate.getClientRects().length) {
+    const delta = batch.getBoundingClientRect().top - rate.getBoundingClientRect().top;
+    rate.style.marginTop = Math.max(0, delta) + "px";
+    batch.style.marginTop = Math.max(0, -delta) + "px";
+  }
   sync(second, wide && sameExpansion(first) && sameExpansion(second));
 }
 function setupDestinationLayout() {

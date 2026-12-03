@@ -21,8 +21,10 @@ ALIASES={'head':'cam0','wrist_right':'cam1','wrist_left':'cam2'}
 def training_root(task,variant):
     if variant not in ('normal','speedup'):raise ValueError('Invalid variant')
     parent=Path(task[variant+'_root']);fps=task.get('training_fps',30)
-    # Settings keep the scene parent used by legacy workflows; the tier is explicit.
-    return parent.parent/(str(fps)+'hz')/parent.name
+    # Old immutable run specs retain their original delivery destinations.
+    if task.get('training_path_format')=='tier-v1':
+        return parent.parent/(str(fps)+'hz')/parent.name
+    return parent
 
 
 def _lines(path,rows):

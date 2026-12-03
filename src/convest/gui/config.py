@@ -203,7 +203,7 @@ def runtime(settings, task):
             'training_delivery': delivery, 'task': task, 'data_server': settings['data_server'], 'training_server': settings['training_server']}
     if task.get('output_profile')=='native_indexed_v2':
         # No legacy converter or AdaTempo materializer may consume this queue.
-        spec['task']=dict(task)
+        spec['task']={**task,'training_path_format':'configured-root-v1'}
         if delivery['mode']=='oss' and not task.get('materialize_training') and not Path(spec['task']['native_root']).is_relative_to(delivery['final_root']):raise ValueError('原生训练目录须位于OSS最终根目录')
     durable_json(root/'spec.json', spec)
     return root, spec

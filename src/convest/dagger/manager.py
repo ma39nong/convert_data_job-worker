@@ -48,7 +48,7 @@ class Manager:
             if self.status()['state'] in ('starting','running','stopping'):return self.snapshot()
             cfg=config.validate(self.settings)
             if not cfg['source'] or not Path(cfg['source']).is_dir():raise ValueError('请选择存在的原始 MCAP 分类目录')
-            if cfg['image_mode']=='four':
+            if cfg['image_mode']=='four' and cfg['output_profile']==config.LEGACY:
                 from .resources import check
                 ready=check(cfg['roi'])
                 if not ready['ready']:raise ValueError(ready['message'])
@@ -90,7 +90,7 @@ class Manager:
             output=Path(self.settings['local_output'])
             volume=next(p for p in (output,*output.parents) if p.is_dir())
             disk=shutil.disk_usage(volume)
-            return dict(trial_report=read(self.root/'trial-report.json'),disk=dict(free=disk.free,total=disk.total),settings=self.settings,runtime=self.status(),progress=read(root/'progress.json',{}) if root else {},
+            return dict(trial_report=read(self.root/'local-trial-report.json'),disk=dict(free=disk.free,total=disk.total),settings=self.settings,runtime=self.status(),progress=read(root/'progress.json',{}) if root else {},
                 items=items,batches=state.get('batches',[]),pending=sum(i['state']=='converted' and not i.get('batch_id') for i in items))
     def logs(self):
         root=self.current()
@@ -99,18 +99,33 @@ class Manager:
         if not file.exists():return ''
         with file.open('rb') as f:f.seek(max(0,file.stat().st_size-24000));return f.read().decode('utf8',errors='replace')
     def package(self,item_id,purpose):
+        if item_id=='trial-native' and purpose=='NATIVE':
+            trial=read(self.root/'local-trial-report.json',{})
+            native=trial.get('native_trial',{})
+            value=native.get('package') or native.get('output')
+            if not value:raise ValueError('尚无原生试包')
+            path=Path(value).resolve(strict=True)
+            if not path.is_relative_to(self.root.parent.resolve()):raise ValueError('试包目录无效')
+            return path
         root=self.current();item=read(root/'state.json',{}).get('items',{}).get(item_id) if root else None
-        if not item or purpose not in ('BC','RECAP') or purpose not in item['outputs']:raise ValueError('成品不存在')
+        if not item or purpose not in ('BC','RECAP','NATIVE') or purpose not in item['outputs']:raise ValueError('成品不存在')
         path=Path(item['outputs'][purpose]).resolve(strict=True)
         if not path.is_relative_to(Path(self.settings['local_output']).resolve()):raise ValueError('成品目录无效')
         return path
     def preview(self,item_id,purpose):
         package=self.package(item_id,purpose)
+        if purpose=='NATIVE':
+            from .native_preview import preview
+            return preview(package)
         info=read(package/'meta/info.json');stages=read(package/'stage_annotations.json')
         protocol=read(package/'meta/platform_protocol.json');entry=json.loads((package/'meta/episodes.jsonl').read_text())
         return dict(info=info,annotations=stages,protocol=protocol,episode=entry,
                     videos=[key for key,feature in info['features'].items() if feature['dtype']=='video'])
     def video(self,item_id,purpose,key):
-        package=self.package(item_id,purpose);info=read(package/'meta/info.json')
+        package=self.package(item_id,purpose)
+        if purpose=='NATIVE':
+            from .native_preview import video
+            return video(package,key)
+        info=read(package/'meta/info.json')
         if key not in info['features'] or info['features'][key]['dtype']!='video':raise ValueError('视频不存在')
         return package/info['video_path'].format(episode_chunk=0,episode_index=0,video_key=key)

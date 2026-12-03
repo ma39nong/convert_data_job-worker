@@ -18,7 +18,7 @@
 
 | 内容 | 目标根目录 | 根目录下结构 |
 |---|---|---|
-| 202 原始 MCAP | `/data/data-demo/real/tomato/data/mcap/sharpa/full-block-more/dagger-data-early` | `A或B或C或D/原录制名_来源版本/`；共享资产保留相对引用层级 |
+| 202 原始 MCAP | `/data/data-demo/real/tomato/data/mcap/sharpa/full-block-more/dagger-data-early` | `A或B或C或D/原录制名（如 episode209）/`；共享资产保留相对引用层级 |
 | 202 LeRobot | `/data/data-demo/real/tomato/data/lerobot/sharpa/full-block-more/dagger-data-early` | `BC或RECAP/three-view或four-view/A或B/批次/` |
 | 28 normal | `/mnt/data/train_platform/datasets/tomato_sharpa/normal/full-block-more/dagger/dagger-data-early` | 同上 |
 
@@ -49,7 +49,7 @@ ROI 使用导出 cam0 视频的当前帧和对应当前状态，未读取未来�
 
 自动验收直接调用本仓库 MCAP 完整性检查（Zstd、CRC、索引、CDR schema、源时间、精确清单、SHA、共享资产），再核对 DAgger 结构化评价、任务卡、失败编码、接管起止、模式与归属、实际动作和状态流、checkpoint 来源。报告绑定当前 episode UID 与 manifest 哈希。人工回放复核不会被自动标为通过。执行中断不等于文件损坏：原包完整、已明确评价为任务失败且保留真实结束原因的 AB 失败轨迹可以进入验收；录制损坏、未说明的执行异常或 C/D 不会进入训练转换。
 
-动作顺序固定 58 维：左臂 7、左手 22、右臂 7、右手 22；来自实际下发目标，不能用测量状态替代动作。默认规则：
+当前DAgger专用输出的observation.state与action均为canonical58（不同于普通清洗的116/58）。动作顺序固定 58 维：左臂 7、左手 22、右臂 7、右手 22；来自实际下发目标，不能用测量状态替代动作。默认规则：
 
 | 区间 | BC | RECAP |
 |---|---|---|
@@ -64,11 +64,11 @@ ROI 使用导出 cam0 视频的当前帧和对应当前状态，未读取未来�
 
 RECAP 另有任务成功信息和剩余有效步数，advantage 由训练端计算。动作统计按有效动作维度计算，右侧保持不进入专家动作归一化。
 
-**训练读取器必须使用上述掩码和窗口边界。**仓库提供 `convest.dagger.export.load_action_chunk(..., episode_index=...)` 作为可测试的读取原语，支持封批后的多轨迹数据。归一化应使用 `load_training_stats()` 读取 `meta/stats.json` 中按动作维度汇总的统计；普通 LeRobot 默认汇总不会使用 `dimension_count`。直接交给忽略 DAgger 字段的普通 LeRobot/π0.5 训练脚本会产生错误监督；本次没有修改外部训练仓库，也没有声称已完成真实模型训练。
+**训练读取器必须使用上述掩码和窗口边界。**仓库提供 `convest.dagger.export.load_action_chunk(..., episode_index=...)` 作为可测试的读取原语，支持封批后的多轨迹数据。归一化应使用 `load_training_stats()` 读取 `meta/dagger_masked_stats.json`（旧包回退 `meta/stats.json`） 中按动作维度汇总的统计；普通 LeRobot 默认汇总不会使用 `dimension_count`。直接交给忽略 DAgger 字段的普通 LeRobot/π0.5 训练脚本会产生错误监督；本次没有修改外部训练仓库，也没有声称已完成真实模型训练。
 
 ## 原包标注缺失
 
-界面的可选“旧包缺失的任务设置”默认关闭。确认真实轮次、场景、采摘任务和超时时长后，只补齐缺失项，不覆盖已有记录，原 MCAP 不修改；成品保存 `annotation_enrichment.json` 记录来源及原 episode 哈希。整串和单颗采摘可直接选择中文任务，界面展示对应的完成条件，也可选择其它任务自行说明；这不是逐条录制的成败评价。轮次首次填1，重新训练后下一轮采集可填2，不是接管次数。场景分别为常规 ID、新条件 OOD、复现 replay。超时时长是数据任务定义，不会修改机器人控制时限。界面不收集操作员，不补写该字段；已有历史记录保持原样。其他缺失（动作、阶段、接管记录或失败编码）不能用该选项猜造。
+轮次、场景、任务时限与任务完成条件不再是日常转换门槛，界面已移除补填表单。原包缺省或null均原样保留，不默认填1/ID/120，也不要求填写操作员。原因登记表及版本引用仍用于核对成功/失败、逐次接管原因；这些真实评价、动作、阶段与接管记录不能猜造。已有非空字段仍校验类型，提供有效时限时才进行超时诊断；没有轮次时不启用按“最新轮次成功”纳入自动段的可选BC路径。旧显式enrichment配置只作兼容，普通流程默认不补填。
 
 ## 恢复和验证
 
@@ -114,3 +114,124 @@ DAgger 与普通转换共用 `bag_worker.idle_detection.inspect_streams`，不�
 `meta/trim_report.json` 保存每段原始起止时间和审计报告；封批时随来源归档。视频、状态、动作和已生效粗阶段按同一来源时间选帧，清洗后的连续时钟只压缩被删时段；保留来源纳秒映射。两次有效动作之间即使仍为同一次人工接管，也不能让动作窗口跨越删除边界。BC/RECAP 均适用，不会修改原始 MCAP 或把未知评价补成成功。
 
 20条历史A类同时保留未清洗回放（8772）和清洗后回放（8773），便于核对。清洗回放记录清洗前后时长及原包位置，三路视频同步移除相同的源时间区间；其历史标注缺项仍与正式训练验收分别显示。
+
+## 分层核验（2026-12-02 更新）
+
+不改变录制结束后的评价弹窗，也不改变普通清洗工作台已有的深度/触觉选择和缺失处理。
+
+- **原包完整性**：MCAP CRC、索引、清单、消息计数及共享资产；通过仅表示这部分检查通过。
+- **DAgger业务**：质量等级、实际控制归属、接管及评价、任务定义、动作语义等。失败仍停止该条转换。
+- **录制器合规**：使用开发者提供的新版 `recorder-conformance`。未提供报告显示“未核验”，不是“认证通过”。已有绑定报告不通过或证据不足时停止该条转换；报告变化或原包变化要求重新核验。当前内部DAgger链路仍允许没有外部认证报告的原包通过原有门禁转换，但会保留未核验提示，不能据此宣称符合通用发布规范。脚本认证结论也不代替人工审批登记。
+- **成品契约**：当前为 `dagger_masked_30hz_v1`，保留30Hz、动作掩码/权重/窗口、BC和RECAP语义；并非 `native_indexed_v2`。通用发布包校验不能直接套用；命令遇到本工程DAgger单条或合并包会输出 `UNSUPPORTED_PROFILE`（退出2），而非误报通过。
+
+开发者原包保存在 `tools/conformance/`，`provenance.json` 记录来源压缩包SHA256；上游脚本保持原样。本入口从完整仓库checkout运行（不是只含Python模块的wheel）；需满足各工具 `scripts/requirements.txt` 及系统FFmpeg依赖。
+
+### 录制器验收并接入结果
+
+由维护人按实际版本和场景填写 `tools/conformance/recorder-conformance/templates/` 中的认证目标与运行登记。不要把普通录制的业务结果、缺失的固件版本或审批内容编造为认证设置。报告和登记目录必须在原包外，输出目录须为新路径。
+
+```bash
+PYTHONPATH=src .venv/bin/python -m convest.dagger.conformance recorder \
+  --target /path/to/actual-certification-target.yaml \
+  --runs /path/to/actual-runs.yaml \
+  --out /path/to/new-report-directory \
+  --root /path/to/outputs/dagger-ui
+```
+
+按官方工具退出码保留 `0 certified / 1 rejected / 2 incomplete`。该命令用运行前后原包快照、报告SHA、目标和登记SHA绑定结果，在 `--root/conformance/episodes/<原包manifest的SHA>/` 登记，后续转换读取该处证据。不修改原包。不要手工把结果改成PASSED；`--root` 应与UI的 `DAGGER_UI_ROOT` 相同。历史批次不重跑、不重写成品；需复核时运行正式命令。
+
+### 通用 LeRobot 发布包验收
+
+仅在包真实实现相应契约时选择profile；新版原生异步格式仍是后续开发内容。
+
+```bash
+PYTHONPATH=src .venv/bin/python -m convest.dagger.conformance lerobot \
+  /path/to/native-package --profile native_indexed_v2 \
+  --archive /path/to/source-episode --report /path/to/new-report.json
+```
+
+新版规则：固件版本可省略/null，但不放宽机器人型号和标定信息；辅助相机CRF16/18不要求额外审批，与设备配置核对，CRF20仍要求完整审批字段；双臂双手多流原生统计按对应维度分块复算。可选字段、明确缺失和未知结果继续区分，不补造版本、审批或采样值。
+
+独立导出CLI中的旧 `--format-report` 已移除，避免把普通完整性凭据当作认证报告；可用 `--integrity-report` 提供绑定当前原包的完整性证据，不提供时现场执行完整性检查。正式录制器认证仍通过上述独立入口执行。
+
+
+## 本地5条试转换
+
+主界面已移除旧20条历史报告入口（原文件留作历史证据）。本地试转换卡片读取 `outputs/dagger-ui/local-trial-report.json`，显示本次5条的BC/RECAP帧数和错误，不与普通自动工作流队列混用。测试配置在 `outputs/local-five-trial-20261202/spec.json`，三个上传开关均false，传输回调额外拒绝调用；数据仅从202下载只读副本。四路输出使用原包记录的配套状态统计和既有定位器；当前DAgger为58/58。测试通过表示本地转换、视频/数值/动作掩码及封批校验通过，不等于已交付服务器或native_indexed_v2全项认证。
+
+
+## 最新规范完整复核（2026-12-03）
+
+本地原包五条均执行新版录制器工具完整S1（不带--only），每条27项记录均pass，含所有整数深度帧解码与全部RGB解码；S2/S3/S4无实验样本，不列为通过。录制器身份来自episode自报，不能替代发布负责人审批。哈希单元布局的核验输入应将shared_dir指向devices_ref所在的实际哈希目录，并以共同_shared作为assets_root，以允许任务卡等兄弟单元；核验入口会按真实SHA校验后的引用补充缺省根目录，不复制或改写原包。
+
+本地旧DAgger功能试转通过不代表通过最新版发布包标准。完整检查区分legacy和native_indexed_v2；当前原生流、来源媒体/行映射/分段索引及schema2协议尚未生成，30Hz落盘重采样、预生成interaction ROI也与规范的加载期策略有差异。不能通过补_SUCCESS或修改校验器宣称通过。应另开发原生发布profile，保留原生视频时刻与数值CDR流，构造行映射、分段、协议、原生样本统计及有效文件清单；30Hz采样与ROI移至加载期，DAgger掩码语义继续保留。
+
+完整检查发现的局部实现缺陷已修正：timestamp保持真实Arrow float32并在自身verify中强制核对；标准stats/episodes_stats描述全部存储行，训练掩码统计另存dagger_masked_stats.json和dagger_episodes_stats.jsonl，load_training_stats优先读取后者且保留旧文件回退。原有动作、掩码和训练归一化数值不改变。完整复核及修复副本位于outputs/full-conformance-20261203，原5条及昨日成品不覆盖，未上传服务器。
+
+### 新版原生格式与GUI接入
+
+`convest.dagger.native` 新增独立试验导出器：保留八路标准 JointState
+原始 CDR 与双时间戳，使用左臂 command 原生消息作为参考行；三路 RGB
+保留原生帧率、拍摄时间和完整视频，640 及以下画幅直接 remux。异步
+state/action 在训练 Parquet 中为 null，实际数据完整保存在 streams 中。
+原包、已有 30Hz 成品和 GUI 默认路径均不覆盖。
+
+`convest.dagger.native_loader.NativeLoader` 在内存中按原有设置生成 30Hz
+state/action、BC/RECAP 掩码及动作 horizon，使用索引定位 IDR 后读取图像；
+可传入现有 InteractionCropper 在加载时生成第四视图，并在加载时 letterbox。
+它不会把缺省轮次、场景或时限改成必填，也不会伪造固件或批准记录。
+
+示例（输出必须使用新的本地目录）：
+
+```bash
+PYTHONPATH=src .venv/bin/python -m convest.dagger.native /path/to/episode --out outputs/native-trial
+```
+
+这是未发布的原生试包：不生成 `_SUCCESS`、不上传、不删除源文件。
+功能读取成功与最新版核验认证分别报告。现有核验器的 RGB 隐式读取在
+PyAV 14 上使用了不同色彩矩阵；独立核验使用隔离的 PyAV 17，加载器显式
+使用原包声明的 BT.709 矩阵，不能为消除误报重新编码原视频。
+
+原版核验器对真实样本的相机序列号别名及分段边界最近邻存在兼容差异，
+由 `convest.dagger.native_audit` 使用显式记录 diff 的临时副本修复；原版核验包
+保留不变，报告明确标明兼容版本，不把修复版结果说成未修改上游通过。
+相机 ID 绑定原有 serial_number；最近邻在同一源媒体完整帧表中搜索，
+半周期/身份/PTS/IDR 检查保持，不能为过核验改原 devices.yaml 或增加丢行规则。
+限定范围的编码实测证据与整体认证分开，操作见 `tools/conformance/COMPATIBILITY.md`。
+正式原生发布、训练工程接入和 GUI 默认链路切换仍须分别验收。
+
+
+2026-12-03 GUI现已提供“新规范 · 原生 LeRobot / 旧版30Hz”格式选择。
+新建设置默认原生；旧settings/spec没有output_profile时按旧版解释，历史队列不改。
+本机当前设置经用户本轮接入请求切换为原生，未启动真实作业。
+
+新版逐条执行原包完整性检查、未修改的录制端S1完整检查、原生导出、
+原版编码/颜色测量和带显式差异的兼容修复版整包检查。报告、原始核验器diff和
+指纹随成品一同保留。所有检查通过才生成完成标记并原子发布本机成品；失败
+保留原包和诊断目录，不封批/上传失败成品。不会新增采集轮次、场景、时限要求。
+
+每条成品是native_bundle.json + dataset/ + audit/ + load_plan.json封装。
+批次按A/B收集独立已核验成品，使用native_collection.json，路径为
+native-indexed-v2/A或B/批次/episodes/序号，不套用旧30Hz合并器；BC/RECAP
+共用原生数据，保留各自的加载视图。发送到202/28也使用该独立目录，重试复用
+已核验成品，不重新转换。不会自动启动训练；旧训练读取器不会自动理解此格式。
+
+NativeLoader支持直接打开该封装并应用保存的30Hz、清洗、Prompt、BC/RECAP
+和四路选择；NativeCollectionLoader读取整批。四路在加载时配置现有因果
+InteractionCropper；配套统计可随包携带，定位器部署在加载环境。缺少ROI运行
+资源时原生存储仍可完成，四路加载明确提示资源缺失，不伪造第四路。查看原生
+完整回放可用apply_roi=False，GUI也是原生回放。
+
+GUI新增已核验样包预览入口，可切换5条录制的15路真实原生视频，并按原始
+拍摄时间定位实际阶段。试验报告与旧30Hz记录分开展示。实际训练服务的代码
+接入仍是独立工作，不把文件传到28等同于训练已经可自动启动。
+
+核验环境使用outputs/dagger-ui/runtime/site-packages中的隔离PyAV17（或部署
+环境已有新版PyAV）；DAGGER_AUDIT_SITE可覆盖其位置。该环境只供核验子进程，
+不升级其他工作机服务的Python环境。
+
+2026-12-03：新版原生GUI不再叠加旧DAgger业务验收或本地运动阈值提示；
+验收由两个最新核验包负责（成品使用已说明的兼容修复版），不新增人工批准门槛。
+移除低速比例、接管速度/加速度、旧动作作废记录、时限及轮次统计提醒。
+历史报告原样保留，原生记录页面不再展示旧业务诊断warnings；官方核验结果仍独立展示。
+旧版30Hz导出兼容原有合同，不作为新规范验收使用。

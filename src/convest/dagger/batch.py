@@ -15,6 +15,9 @@ from .common import digest,write_json
 
 def verify_package(root):
     root=Path(root)
+    if (root/'native_bundle.json').is_file() or (root/'native_collection.json').is_file():
+        from .native_workflow import verify
+        return verify(root)
     for line in (root/'checksums.sha256').read_text().splitlines():
         checksum,name=line.split('  ',1);path=(root/name).resolve()
         if not path.is_relative_to(root.resolve()) or digest(path)!=checksum:raise ValueError('成品校验和不匹配：'+name)
@@ -27,6 +30,7 @@ def verify_package(root):
     for ep in entries:
         index=ep['episode_index'];args=dict(episode_chunk=index//1000,episode_index=index)
         table=pq.read_table(root/info['data_path'].format(**args));n=len(table)
+        if table.schema.field('timestamp').type != pa.float32():raise ValueError('timestamp物理类型必须为float32，不能只在info声明')
         if n!=ep['length'] or not np.array_equal(table['frame_index'].to_numpy(),np.arange(n)):raise ValueError('数据帧号不连续')
         if not np.array_equal(table['index'].to_numpy(),np.arange(offset,offset+n)):raise ValueError('全局帧号不连续')
         if not np.all(table['episode_index'].to_numpy()==index):raise ValueError('轨迹编号不一致')
@@ -54,7 +58,7 @@ def merge(packages,output,*,batch_id,purpose,group,image_mode):
         if previous['sources']!=[str(Path(p).resolve()) for p in packages]:raise ValueError('已有批次来源不同，不能覆盖')
         return output
     temporary=output.with_name('.'+output.name+'-'+uuid.uuid4().hex+'.partial');temporary.mkdir(parents=True)
-    infos=[];episodes=[];all_stats=[];tasks=[];offset=0;references=[]
+    infos=[];episodes=[];all_stats=[];all_masked_stats=[];tasks=[];offset=0;references=[]
     for index,package in enumerate(packages):
         package=Path(package);verify_package(package)
         info=json.loads((package/'meta/info.json').read_text());infos.append(info)
@@ -77,12 +81,15 @@ def merge(packages,output,*,batch_id,purpose,group,image_mode):
         # Every source preserves its source timestamp mapping, masks,
         # coarse segment numbers and excluded ranges across reindexing.
         entry['source_recording_id']=entry['source_episode_uid'];episodes.append(entry)
-        stat=json.loads((package/'meta/episodes_stats.jsonl').read_text());stat['episode_index']=index
-        for key in ('episode_index','index','task_index'):
-            value=np.asarray(table[key].to_pylist(),dtype=np.float64)
-            stat['stats'][key]={name:[float(fn(value))] for name,fn in [('min',np.min),('max',np.max),('mean',np.mean),('std',np.std)]}
-            stat['stats'][key]['count']=[n]
+        from .export import stored_statistics
+        stat=dict(episode_index=index,stats=stored_statistics({key:np.asarray(table[key].to_pylist()) for key in table.column_names}))
         all_stats.append(stat)
+        masked_file=package/'meta/dagger_episodes_stats.jsonl'
+        if not masked_file.is_file():masked_file=package/'meta/episodes_stats.jsonl'
+        masked=json.loads(masked_file.read_text());masked['episode_index']=index
+        for key in ('episode_index','index','task_index'):
+            masked['stats'][key]=deepcopy(stat['stats'][key])
+        all_masked_stats.append(masked)
         annotations=json.loads((package/'stage_annotations.json').read_text())
         annotations['source']['episode_index']=index
         relative=f'annotations/subtasks/coarse/episode_{index:06d}.json'
@@ -99,13 +106,17 @@ def merge(packages,output,*,batch_id,purpose,group,image_mode):
        total_videos=sum(f['dtype']=='video' for f in info['features'].values())*len(episodes),
        total_chunks=(len(episodes)+999)//1000,splits={'train':f'0:{len(episodes)}'})
     write_json(temporary/'meta/info.json',info)
-    for name,rows in [('episodes',episodes),('episodes_stats',all_stats),('tasks',[dict(task_index=i,task=t) for i,t in enumerate(tasks)])]:
+    for name,rows in [('episodes',episodes),('episodes_stats',all_stats),('dagger_episodes_stats',all_masked_stats),('tasks',[dict(task_index=i,task=t) for i,t in enumerate(tasks)])]:
         (temporary/f'meta/{name}.jsonl').write_text(''.join(json.dumps(row,ensure_ascii=False,allow_nan=False)+'\n' for row in rows))
     write_json(temporary/'meta/stats.json',aggregate_stats(all_stats))
+    write_json(temporary/'meta/dagger_masked_stats.json',aggregate_stats(all_masked_stats))
     write_json(temporary/'stage_annotations.json',dict(schema_version=1,stage='coarse',episodes=references,
                annotation_source='executed_control_context'))
     write_json(temporary/'meta/subtask_prompts.json',dict(stage='coarse',training_task_field='task_index -> meta/tasks.jsonl',episodes=references))
     write_json(temporary/'meta/platform_protocol.json',dict(schema='dagger-batch-v1',purpose=purpose,image_mode=image_mode,
+      output_profile='dagger_masked_30hz_v1',native_indexed_v2_compliant=False,
+      normalization_stats='meta/dagger_masked_stats.json',storage_statistics='all_stored_rows',
+      publication_conformance=dict(status='NOT_APPLICABLE',reason='DAgger masked 30Hz contract; not native_indexed_v2'),
       source_time_preserved=False,source_time_mapping_preserved=True,ordinary_idle_cleaning=True,speedup=False,
       training_adapter_required=True,mask_fields=['dagger.action_mask','dagger.action_weight','dagger.max_horizon'],episodes=references))
     write_json(temporary/'meta/dagger_batch.json',dict(batch_id=batch_id,purpose=purpose,group=group,image_mode=image_mode,

@@ -56,7 +56,7 @@ def test_worker_gui_control_start_stop_resume_and_config_lock(tmp_path):
 
 
 def test_four_view_preflight_rejects_missing_resources_before_worker(tmp_path):
-    m=Manager(tmp_path/'ui');cfg=m.settings.copy();cfg.update(source=str(tmp_path/'input'),local_output=str(tmp_path/'output'),image_mode='four')
+    m=Manager(tmp_path/'ui');cfg=m.settings.copy();cfg.update(source=str(tmp_path/'input'),local_output=str(tmp_path/'output'),image_mode='four',output_profile=config.LEGACY)
     Path(cfg['source']).mkdir();cfg['roi']={**cfg['roi'],'locator':str(tmp_path/'missing-model'),'norm_stats':'','python':str(tmp_path/'missing-python')}
     m.save(cfg)
     with pytest.raises(ValueError,match='四路尚未准备好'):m.start()
@@ -94,3 +94,13 @@ def test_four_view_uses_original_recording_model_stats(tmp_path):
     assert cfg['norm_stats']==str(wrong)
     cached.write_text('changed')
     with pytest.raises(ValueError,match='不匹配'):for_episode(info,cfg,cache_root=tmp_path)
+
+
+def test_local_trial_does_not_display_retired_twenty_episode_report(tmp_path):
+    from convest.dagger.common import write_json
+    manager=Manager(tmp_path/'ui')
+    write_json(manager.root/'trial-report.json',dict(selected_count=20,source='retired'))
+    assert manager.snapshot()['trial_report'] is None
+    current=dict(schema='dagger.local_trial.v1',selected_count=5,state='running',upload_enabled=False,results=[])
+    write_json(manager.root/'local-trial-report.json',current)
+    assert manager.snapshot()['trial_report']==current

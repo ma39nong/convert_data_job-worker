@@ -12,6 +12,8 @@ from .common import write_json,recipe,digest as file_digest
 ROOT=Path(os.environ.get('DAGGER_UI_ROOT',str(WORKSPACE/'outputs/dagger-ui'))).expanduser().absolute()
 DATA='/data/data-demo/real/tomato/data'
 TRAIN='/mnt/data/train_platform/datasets/tomato_sharpa'
+NATIVE='native_indexed_v2'
+LEGACY='dagger_masked_30hz_v1'
 
 
 def defaults():
@@ -19,7 +21,7 @@ def defaults():
     # Only reuse statistics whose identity matches the reviewed in-hand119 model.
     candidates=(ROOT/'resources/inhand119/norm_stats.json',Path.home()/'tomato-openpi/assets/tomato_in_hand119_rgb_crop_v3_r1_delta_30hz/norm_stats.json')
     norm_stats=next((str(p) for p in candidates if p.is_file() and file_digest(p)=='8b06358841e0570ff842883ab8a49a0fd3c9be7b68b59820d93741cd8a06ccde'),'')
-    return dict(schema_version=1,source='',local_output=str(ROOT/'datasets'),
+    return dict(schema_version=1,output_profile=NATIVE,source='',local_output=str(ROOT/'datasets'),
       data_server=dict(host='192.168.10.202',user='user',port=22),
       training_server=dict(host='28',user='mengxiang',port=28),
       raw_root=DATA+'/mcap/sharpa/full-block-more/dagger-data-early',
@@ -36,8 +38,12 @@ def defaults():
 
 
 def validate(value):
+    # Old saved settings and immutable run specs keep their original contract.
+    if isinstance(value,dict) and 'output_profile' not in value:
+        value={**value,'output_profile':LEGACY}
     if not isinstance(value,dict) or set(value)!=set(defaults()):raise ValueError('DAgger 设置格式无效')
     cfg=deepcopy(value)
+    if cfg['output_profile'] not in (NATIVE,LEGACY):raise ValueError('转换格式无效')
     if cfg['schema_version']!=1:raise ValueError('设置版本无效')
     for name in ('data_server','training_server'):cfg[name]=endpoint(cfg[name])
     for name in ('local_output','raw_root','lerobot_root','normal_root','speedup_root'):cfg[name]=path(cfg[name])

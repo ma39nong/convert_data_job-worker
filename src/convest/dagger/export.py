@@ -76,8 +76,21 @@ def write_video(episode, topic, timeline, path, *, max_age_s=.25):
         'video.codec':'h264','video.pix_fmt':'yuv420p','video.is_depth_map':False,'has_audio':False})
 
 
+def stored_statistics(columns):
+    """Standard LeRobot storage statistics; independent of training supervision."""
+    result={}
+    for key,value in columns.items():
+        value=np.asarray(value)
+        if value.dtype.kind not in 'bifu':continue
+        values=value.astype(np.float64)
+        result[key]={name:np.atleast_1d(fn(values,axis=0)).tolist()
+                     for name,fn in [('min',np.min),('max',np.max),('mean',np.mean),('std',np.std)]}
+        result[key]['count']=[len(values)]
+    return result
+
+
 def write_package(episode, output, task_card, *, purpose, cameras, follow_trim_s=.3,
-                  pre_takeover_s=1., latest_round=None, auto_weight=.3, numeric_only=False, format_report=None, effective_annotation=None,
+                  pre_takeover_s=1., latest_round=None, auto_weight=.3, numeric_only=False, integrity_report=None, conformance_report=None, effective_annotation=None,
                   prompt_mode="stage", image_mode="three", roi=None, clean_idle=True):
     """One input episode per immutable output package; never modifies raw MCAP."""
     import pyarrow as pa
@@ -92,9 +105,22 @@ def write_package(episode, output, task_card, *, purpose, cameras, follow_trim_s
     if report['status']!='PASSED':raise ValueError('DAgger gates failed: '+'; '.join(report['failures']))
     info=json.loads((episode/'episode.json').read_text())
     if effective_annotation is not None:info['dagger']=effective_annotation['dagger']
+    from .conformance import integrity_evidence, OUTPUT_PROFILE
     if not numeric_only:
-        if not format_report or format_report.get('status')!='PASSED' or format_report.get('episode_uid')!=info['episode_uid'] or format_report.get('manifest_sha256')!=digest(episode/'manifest.json'):
-            raise ValueError('RGB training export requires current episode-bound check_mcap format report')
+        from convest.mcap_input import integrity
+        from .source import signature
+        if integrity_report is None:
+            integrity_report = integrity_evidence(episode, integrity(episode))
+        if (integrity_report.get('schema') != 'sharpa.dagger.source_integrity.v1'
+                or integrity_report.get('status') != 'PASSED'
+                or integrity_report.get('episode_uid') != info['episode_uid']
+                or integrity_report.get('manifest_sha256') != digest(episode/'manifest.json')
+                or integrity_report.get('snapshot_sha256') != signature(episode)[0]):
+            raise ValueError('RGB export requires current episode-bound source integrity evidence')
+    if conformance_report is None:
+        conformance_report = dict(status='NOT_CHECKED', scope='recorder_conformance')
+    if conformance_report['status'] in ('FAILED', 'INCOMPLETE'):
+        raise ValueError('录制器核验未通过：'+conformance_report['status'])
     if info['source_type'] in ('eval','deployment'):raise ValueError('Evaluation data is excluded to prevent training leakage')
     if purpose=='recap' and info['task_result']=='unknown':raise ValueError('RECAP requires a known episode result')
     if (purpose=='bc' and not info.get('dagger',{}).get('segments') and
@@ -181,7 +207,7 @@ def write_package(episode, output, task_card, *, purpose, cameras, follow_trim_s
         names=[n for _,ns in GROUPS.values() for n in ns]
         for key,value in columns.items():
             data[key]=(pa.FixedSizeListArray.from_arrays(pa.array(value.ravel()),value.shape[1])
-                       if value.ndim==2 else pa.array(value.tolist()))
+                       if value.ndim==2 else pa.array(value))
             features[key]=dict(dtype='string' if value.dtype.kind in ('U','O') else str(value.dtype),
                 shape=[value.shape[1] if value.ndim==2 else 1],
                 names=names if key in ('action','observation.state') else None)
@@ -227,8 +253,11 @@ def write_package(episode, output, task_card, *, purpose, cameras, follow_trim_s
                 stats[key]={name:np.atleast_1d(v).tolist() for name,v in dict(min=values.min(axis=0),
                     max=values.max(axis=0),mean=values.mean(axis=0),std=values.std(axis=0)).items()}
             stats[key]['count']=[int(eligible.sum()) if key in ('action','observation.state') else count]
-        write_json(meta/'stats.json',stats)
-        (meta/'episodes_stats.jsonl').write_text(json.dumps(dict(episode_index=0,stats=stats))+'\n')
+        write_json(meta/'dagger_masked_stats.json',stats)
+        (meta/'dagger_episodes_stats.jsonl').write_text(json.dumps(dict(episode_index=0,stats=stats))+'\n')
+        standard_stats=stored_statistics(columns)
+        write_json(meta/'stats.json',standard_stats)
+        (meta/'episodes_stats.jsonl').write_text(json.dumps(dict(episode_index=0,stats=standard_stats))+'\n')
         protocol=dict(recipe_sha256=recipe(),schema='sharpa.dagger.export.v1',specification='DAgger v0.5',purpose=purpose,
             idle_cleaning=bool(clean_idle),time_compaction='ordinary_dual_arm_idle',source_time_mapping_preserved=True,
             deleted_idle_seconds=trim_report['deleted_seconds'],fps=30,follow_trim_s=follow_trim_s,pre_takeover_s=pre_takeover_s,latest_round=latest_round,
@@ -238,11 +267,16 @@ def write_package(episode, output, task_card, *, purpose, cameras, follow_trim_s
             source_manifest_sha256=digest(episode/'manifest.json'),
             source_episode_sha256=digest(episode/'episode.json'),excluded=excluded,
             required_training_adapter='load_action_chunk; MUST use action_mask, action_weight and max_horizon',
-            format_certification='NOT_APPLICABLE_NUMERIC_FIXTURE' if numeric_only else format_report,
+            output_profile=OUTPUT_PROFILE, native_indexed_v2_compliant=False,
+            normalization_stats='meta/dagger_masked_stats.json',storage_statistics='all_stored_rows',
+            source_integrity=integrity_report,
+            format_certification=dict(status='NOT_APPLICABLE_NUMERIC_FIXTURE') if numeric_only else conformance_report,
+            publication_conformance=dict(status='NOT_APPLICABLE', reason='DAgger masked 30Hz contract; not native_indexed_v2'),
             advantage='computed_by_training_side',
             roi='causal_current_rgb_and_measured_state' if image_mode=='four' else 'not_requested')
         write_json(meta/'platform_protocol.json',protocol)
-        if format_report:report['format_certification']=format_report
+        report.update(source_integrity=integrity_report, format_certification=conformance_report,
+                      output_profile=OUTPUT_PROFILE)
         write_json(meta/'dagger_validation.json',report)
         (meta/'task_card.yaml').write_text(__import__('yaml').safe_dump(task_card,allow_unicode=True,sort_keys=True))
         files=[p for p in sorted(temporary.rglob('*')) if p.is_file()]
@@ -279,7 +313,7 @@ def main():
     p=argparse.ArgumentParser(description=__doc__);p.add_argument('episode',type=Path)
     p.add_argument('--out',type=Path,required=True);p.add_argument('--task-card',type=Path,required=True)
     p.add_argument('--purpose',choices=('bc','recap'),required=True)
-    p.add_argument('--format-report',type=Path,help='check_mcap 生成的 dagger-format-validation.json；RGB训练导出必需')
+    p.add_argument('--integrity-report',type=Path,help='当前原包完整性凭据；不提供则现场检查，不代表格式认证')
     p.add_argument('--camera',action='append',default=[],help='dataset_key=/MCAP/video/topic; repeat for each RGB view')
     p.add_argument('--numeric-only',action='store_true',help='Validation artifact only; no RGB training input')
     p.add_argument('--follow-trim-s',type=float,default=.3);p.add_argument('--pre-takeover-s',type=float,default=1.)
@@ -294,7 +328,7 @@ def main():
     print(json.dumps(write_package(a.episode,a.out,yaml.safe_load(a.task_card.read_text()),purpose=a.purpose,
         cameras=cameras,follow_trim_s=a.follow_trim_s,pre_takeover_s=a.pre_takeover_s,
         latest_round=a.latest_round,auto_weight=a.auto_weight,numeric_only=a.numeric_only,
-        format_report=json.loads(a.format_report.read_text()) if a.format_report else None),ensure_ascii=False))
+        integrity_report=json.loads(a.integrity_report.read_text()) if a.integrity_report else None),ensure_ascii=False))
 
 
 if __name__=='__main__':main()
@@ -302,5 +336,7 @@ if __name__=='__main__':main()
 
 def load_training_stats(package):
     """Authoritative masked moments; stock LeRobot pooling ignores dimension_count."""
-    stats=json.loads((Path(package)/'meta/stats.json').read_text())
+    file=Path(package)/'meta/dagger_masked_stats.json'
+    if not file.is_file():file=Path(package)/'meta/stats.json'  # historical masked packages
+    stats=json.loads(file.read_text())
     return {key:{name:np.asarray(value) for name,value in item.items()} for key,item in stats.items()}

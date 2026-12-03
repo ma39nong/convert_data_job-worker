@@ -1,0 +1,71 @@
+# 认证目标：绑定录制器版本、客观编码策略与设备配置。
+# 本文件中的门限与词表由审批人确认；检查脚本不内置业务门限，未填写的必需项判 indeterminate。
+
+spec:
+  document: 数据格式要求
+  version: "2.0"
+
+target:
+  recorder:
+    name: "TODO"
+    version: "TODO"
+    commit: "TODO: 完整 commit SHA"
+  # 验收默认校验码流客观属性，不强制绑定系统 FFmpeg 发行版构建后缀或 x264_core；
+  # 若有特殊管控需求，可显式填写以下可选字段，留空则不阻断。
+  encoder: {}
+  #  ffmpeg_version: "6.1.1"
+  #  x264_core: "core 164 r3108"
+  # 参与认证的配置文件（支持 episode 内或批次 _shared/ 下相对路径）。哈希用：
+  #   python scripts/run_checks.py hash <文件...>
+  config_files:
+    - path: _shared/devices.yaml
+      sha256: "TODO"
+    - path: _shared/configs/encoder.yaml
+      sha256: "TODO"
+
+# 默认仅必测正常录制 S1；跨分片（S2）、异常中断恢复（S3）、断连续录（S4）保留为可选检验场景。
+# 若需启用对应能力验收，将其移入 required_scenarios（或在 optional_scenarios 中作为非阻断项运行）。
+required_scenarios: [S1]
+optional_scenarios: [S2, S3, S4]
+waivers: []
+#  - scenario: S1
+#    reason: "..."
+encoding_policy:
+  gop_frames: 30
+  role_crf:
+    head: 18
+    wrist_left: 16
+    wrist_right: 16
+    interaction: 18
+  # 角色不在 role_crf 中的辅助相机，须在此显式批准其档位
+  approved_aux: {}
+  #  aux_top: 18
+  fallback_crf: 20
+  expected_psy_rd: "1.00:0.00"
+  # 不默认绑定 x264 内部算法指纹；仅在有特殊锁定需求时按需填写
+  preset_fingerprint: {}
+  # devices.yaml 色彩用语 → H.273 码点的补充映射
+  color_aliases: {}
+
+# DP-001 每隔多少帧完整解码一次 RVL（1 = 全部）。
+depth_policy:
+  decode_stride: 1
+
+# 事件类型词表（events.jsonl 或 /recording/events JSON 的 event_type，按录制器实际取值填写）。
+event_types:
+  unavailable: ["TODO: 例如 channel_unavailable"]      # 通道断连/缺失（MD-001、SC-S4-001）
+  forced_keyframe: ["TODO: 例如 forced_idr"]           # 重连/分片的提前 IDR（VD-004）
+  clock: ["TODO: 例如 clock_reset, clock_rollback"]     # 时钟跳变/重置（TM-001）
+  interrupted: ["TODO: 例如 recording_interrupted"]     # 异常中断（SC-S3-001）
+  recovery: ["TODO: 例如 recovery"]                     # 中断后恢复（SC-S3-001）
+
+# 场景门限（建议起点，须结合实际设备确认）。
+scenario_params:
+  S2:
+    min_shards: 3
+  S3:
+    event_time_tolerance_s: 5        # 中断事件时间与人工记录 kill 时刻的允许偏差
+  S4:
+    event_time_tolerance_s: 5        # unavailable 起止与人工拔插时刻的允许偏差
+    baseline_window_s: 20            # 计算其他通道基线速率的窗口
+    min_rate_ratio: 0.95             # 断连期间其他通道速率 / 基线速率 的下限

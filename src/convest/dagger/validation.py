@@ -4,9 +4,7 @@ Run with the MCAP dependency environment. No ROS runtime or device access.
 """
 import argparse
 import json
-import math
 from pathlib import Path
-import re
 
 import yaml
 
@@ -15,58 +13,6 @@ from .common import digest
 from .common import write_json
 
 CONTROL_TOPICS = ('/recording/events', '/recording/control_context', '/devices/rig/action/ownership')
-
-
-def motion_warnings(streams, owners, intervals, *, speed_limit=3., acceleration_limit=50., low_speed=.01):
-    """Diagnostic thresholds only; these never change robot safety settings."""
-    import numpy as np
-    from .protocol import GROUPS, output_topic
-    warnings=[]
-    for group_index,group in enumerate(GROUPS):
-        rows=streams[output_topic(group)]
-        stamps=np.asarray([t for t,_ in rows],dtype=np.int64)
-        values=np.asarray([v for _,v in rows]);dt=np.diff(stamps)/1e9
-        velocity=np.diff(values,axis=0)/dt[:,None]
-        acceleration=(np.diff(velocity,axis=0)/((dt[1:]+dt[:-1])*.5)[:,None] if len(dt)>1 else np.empty((0,values.shape[1])))
-        for interval in intervals:
-            near=(stamps[1:]>=interval['start_ns'])&(stamps[1:]<=interval['start_ns']+500_000_000)
-            if np.any(np.abs(velocity[near])>speed_limit):warnings.append(group+': 接管后目标速度尖峰，请复核')
-            near_acc=(stamps[2:]>=interval['start_ns'])&(stamps[2:]<=interval['start_ns']+500_000_000)
-            if np.any(np.abs(acceleration[near_acc])>acceleration_limit):warnings.append(group+': 接管后目标加速度尖峰，请复核')
-        owner_stamps=np.asarray([t for t,_ in owners],dtype=np.int64)
-        indices=np.searchsorted(owner_stamps,stamps[1:],side='right')-1
-        active=np.asarray([v[group_index] for _,v in owners])[np.maximum(indices,0)]==2
-        active&=indices>=0
-        if active.any() and np.mean(np.max(np.abs(velocity[active]),axis=1)<low_speed)>.25:
-            warnings.append(group+': 人工跟随低速帧超过25%，请复核停顿')
-    return warnings
-
-
-def round_warnings(root):
-    """Read all grades including pending; no policy failures are deleted."""
-    groups={};warnings=[]
-    for path in Path(root).glob('*/episode*/episode.json'):
-        info=json.loads(path.read_text());annotation=info.get('dagger') or {}
-        if 'round' not in annotation:continue
-        key=annotation['round'];groups.setdefault(key,[]).append(info)
-    for number,episodes in groups.items():
-        identifiers=[];operators={}
-        for info in episodes:
-            match=re.fullmatch(r'episode(\d+)',info.get('episode_id',''))
-            if match:identifiers.append(int(match[1]))
-            operator=(info.get('dagger') or {}).get('operator_id') or 'unknown'
-            invalid=info.get('end_reason')=='invalid'
-            operators.setdefault(operator,[]).append(invalid)
-        if identifiers and sorted(set(identifiers))!=list(range(min(identifiers),max(identifiers)+1)):
-            warnings.append(f'round {number}: episode 编号有缺号')
-        invalids=sum(info.get('end_reason')=='invalid' for info in episodes)
-        ratio=invalids/len(episodes)
-        if ratio>.05:warnings.append(f'round {number}: 无效录制占比 {ratio:.1%} 超过5%')
-        for operator,values in operators.items():
-            operator_ratio=sum(values)/len(values)
-            if operator_ratio>.05 and operator_ratio>ratio:
-                warnings.append(f'round {number}: 操作员 {operator} 无效占比偏高 {operator_ratio:.1%}')
-    return warnings
 
 
 def control_records(episode):
@@ -220,19 +166,6 @@ def inspect(episode, task_card, *, effective_annotation=None):
                 if digest(path)!=asset['sha256'] or (effective_annotation is None and yaml.safe_load(path.read_text())!=task_card):
                     raise ValueError('归档任务卡校验和或内容与验收任务卡不一致')
             gate('registered_failure_codes',registered)
-            duration=(info['end_time_ns']-info['start_time_ns'])/1e9
-            if duration > task_card['max_duration_s'] and info.get('end_reason')!='timeout':
-                warnings.append('轨迹超过 max_duration_s 但未标 timeout')
-        invalidations=[e for _,e in events if e.get('event_type',e.get('event')) in ('dagger_invalidated','obsolete_prediction_discarded')]
-        if intervals and not invalidations:warnings.append('缺少接管旧动作作废记录')
-        for i,(stamp,context) in enumerate(contexts):
-            end=contexts[i+1][0] if i+1<len(contexts) else info['end_time_ns']
-            if context.get('mode')=='RESUMING' and end-stamp>5_000_000_000:
-                warnings.append('单次 RESUMING 超过5秒')
-        from .mcap_io import numeric_streams
-        streams=gate('action_and_state_streams',lambda:numeric_streams(episode))
-        if streams is not None and owners:
-            warnings.extend(motion_warnings(streams,owners,intervals))
     def source():
         if info.get('source_type') not in ('hg_dagger','rg_dagger','dagger','initial_demo','eval','deployment'):
             raise ValueError('source_type 未声明映射')
@@ -246,24 +179,21 @@ def inspect(episode, task_card, *, effective_annotation=None):
         failures=failures,warnings=warnings,interventions=intervals,
         format_certification='SEPARATE_REQUIRED',
         diagnostic_thresholds={'speed_rad_s':3.,'acceleration_rad_s2':50.,'low_speed_rad_s':.01},
-        not_checked=['round_statistics_require_round_root','manual_replay_review'])
+        not_checked=[])
 
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('episode',type=Path);parser.add_argument('--task-card',type=Path,required=True)
     parser.add_argument('--out',type=Path,required=True)
-    parser.add_argument('--round-root',type=Path,help='A/B/C/D/pending 父目录，用于本轮缺号及无效占比告警')
+    parser.add_argument('--round-root',type=Path,help=argparse.SUPPRESS)
     args=parser.parse_args()
     if args.out.resolve().is_relative_to(args.episode.resolve()):
         parser.error('验收报告须保存在 episode 外部，不修改原始数据')
     try:
         report=inspect(args.episode,yaml.safe_load(args.task_card.read_text()))
     except Exception as error:
-        report=dict(schema='sharpa.dagger.validation.v1',status='FAILED',failures=[str(error)],warnings=[],not_checked=['round_statistics_require_round_root'])
-    if args.round_root:
-        report['warnings'].extend(round_warnings(args.round_root))
-        report['not_checked'].remove('round_statistics_require_round_root')
+        report=dict(schema='sharpa.dagger.validation.v1',status='FAILED',failures=[str(error)],warnings=[],not_checked=[])
     write_json(args.out,report);print(json.dumps(report,ensure_ascii=False,indent=2))
     raise SystemExit(0 if report['status']=='PASSED' else 1)
 

@@ -16,8 +16,10 @@ from convest.gui.mcap_assets import deliver as deliver_assets
 from convest.mcap_input import integrity
 from .common import digest,write_json
 from . import source
+from .conformance import integrity_evidence, recorder_evidence, OUTPUT_PROFILE
 from .batch import merge,verify_package
 from .export import write_package
+from .config import NATIVE,LEGACY
 from .validation import inspect,control_records
 
 
@@ -27,7 +29,7 @@ def read(file,default):
 
 class Engine:
     def __init__(self,root,cfg):
-        self.root=Path(root);self.root.mkdir(parents=True,exist_ok=True);self.cfg=cfg
+        self.root=Path(root);self.root.mkdir(parents=True,exist_ok=True);self.cfg={**cfg,'output_profile':cfg.get('output_profile',LEGACY)}
         self.state=read(self.root/'state.json',dict(schema_version=1,items={},batches=[]))
         self.transfer=transfer;self.deliver_assets=deliver_assets
         for item in self.state['items'].values():
@@ -68,7 +70,7 @@ class Engine:
             item['raw_state']='disabled';return
         if item['raw_state']=='uploaded' or item.get('raw_retry',0)>time.time():return
         path=Path(item['source'])
-        destination=Path(self.cfg['raw_root'])/item['group']/(item['episode']+'_'+item['id'][:10])
+        destination=Path(self.cfg['raw_root'])/item['group']/item['episode']
         def progress(**kw):self.progress(phase='raw_upload',episode=item['episode'],group=item['group'],**{k:v for k,v in kw.items() if k!='phase'})
         try:
             files=manifest(path);self.guard(item)
@@ -91,16 +93,52 @@ class Engine:
             item.update(state='validating',error=None);self.save();self.progress(phase='validating',episode=item['episode'])
             self.guard(item)
             checked=integrity(source_path)
-            card,enrichment=source.annotation(source_path,self.cfg)
-            report=inspect(source_path,card,effective_annotation=enrichment)
-            report['format_certification']=dict(status='PASSED',messages=checked['messages'],volumes=checked['volumes'],metadata_sha256=checked['metadata_sha256'])
+            profile=self.cfg['output_profile']
+            card=enrichment=None
+            if profile==NATIVE:
+                # Native acceptance belongs to the two supplied conformance bundles.
+                report=dict(status='PASSED',failures=[],warnings=[],checks={},
+                            business_validation='NOT_APPLICABLE')
+            else:
+                card,enrichment=source.annotation(source_path,self.cfg)
+                report=inspect(source_path,card,effective_annotation=enrichment)
+            evidence=integrity_evidence(source_path,checked)
+            compliance=recorder_evidence(source_path,self.root.parent.parent)
+            report.update(source_integrity=evidence,format_certification=compliance,output_profile=profile)
+            item['validation']=dict(source_integrity='PASSED',dagger_business='NOT_APPLICABLE' if profile==NATIVE else report['status'],
+                recorder_conformance=compliance['status'],output_profile=profile,
+                publication_conformance='NOT_APPLICABLE')
+            if compliance['status']=='NOT_CHECKED':
+                report['warnings'].append(compliance['reason'])
             write_json(self.root/'reports'/f'{item["id"]}.json',report)
             if report['status']!='PASSED':raise ValueError('; '.join(report['failures']))
             cameras,media=source.camera_topics(source_path);item['media']=media
             info,_=source.read_info(source_path)
-            certificate=dict(status='PASSED',episode_uid=info['episode_uid'],manifest_sha256=digest(source_path/'manifest.json'))
+            if compliance['status'] in ('FAILED','INCOMPLETE'):
+                raise ValueError('录制器核验未通过：'+compliance['status'])
             _,contexts,_=control_records(source_path)
             item['stages']=[dict(timestamp_ns=t,stage=c.get('stage'),prompt=c.get('prompt')) for t,c in contexts]
+            if profile==NATIVE:
+                from .native_workflow import build,verify
+                purposes=[p for p in self.cfg['purposes'] if not (p=='RECAP' and info.get('task_result')=='unknown')]
+                if 'RECAP' in self.cfg['purposes'] and 'RECAP' not in purposes:
+                    item['excluded']['RECAP']='任务结果未知，RECAP不收录；原包和BC保留'
+                if not purposes:
+                    item['state']='excluded';self.save();return
+                target=Path(self.cfg['local_output'])/'.episodes'/self.root.name/item['id']/'NATIVE'
+                item['state']='converting';self.save()
+                build(source_path,target,self.cfg,purposes=purposes,guard=lambda:self.guard(item),
+                      progress=lambda phase:self.progress(phase=phase,episode=item['episode']))
+                proof=verify(target);self.guard(item)
+                item['outputs']={'NATIVE':str(target)}
+                report['warnings']=[w for w in report['warnings'] if w!=compliance.get('reason')]
+                report['format_certification']={'status':'PASSED','scope':'recorder_S1','report':str(target/'audit/recorder/report.json'),'approval':'NOT_ASSERTED'}
+                report['publication_conformance']={'status':'PASSED_COMPATIBILITY_VARIANT','report':str(target/'audit/compat-final.json'),'counts':proof.get('counts',{})}
+                write_json(self.root/'reports'/f'{item["id"]}.json',report)
+                item['validation'].update(recorder_conformance='PASSED',publication_conformance='PASSED_COMPATIBILITY_VARIANT',native_counts=proof.get('counts',{}))
+                item['media'].update(output_rgb_count=3,load_rgb_count=4 if self.cfg['image_mode']=='four' else 3)
+                item.update(state='converted',warnings=report['warnings'])
+                self.save();return
             roi_settings=self.cfg['roi']
             if self.cfg['image_mode']=='four':
                 from .resources import for_episode
@@ -115,7 +153,7 @@ class Engine:
                 try:
                     write_package(source_path,target,card,purpose=purpose.lower(),cameras=cameras,
                        follow_trim_s=self.cfg['follow_trim_s'],pre_takeover_s=self.cfg['pre_takeover_s'],
-                       format_report=certificate,effective_annotation=enrichment,prompt_mode=self.cfg['prompt_mode'],
+                       integrity_report=evidence,conformance_report=compliance,effective_annotation=enrichment,prompt_mode=self.cfg['prompt_mode'],
                        image_mode=self.cfg['image_mode'],roi=roi_settings)
                 except ValueError as error:
                     if any(word in str(error) for word in ('no eligible intervention','No eligible frames')):
@@ -129,6 +167,8 @@ class Engine:
             item['state']='converted' if item['outputs'] else 'excluded'
             item['warnings']=report['warnings']
         except Exception as error:
+            if self.cfg['output_profile']==NATIVE and item.get('validation'):
+                item['validation']['publication_conformance']='FAILED'
             item.update(state='needs_fix',error=str(error))
         self.save()
     def seal(self,manual=False):
@@ -145,7 +185,18 @@ class Engine:
     def finish_batch(self,batch):
         try:
             if batch['state']=='sealing':
-                for purpose in self.cfg['purposes']:
+                if self.cfg['output_profile']==NATIVE:
+                    from .native_workflow import collect
+                    for group in ('A','B'):
+                        packages=[self.state['items'][key]['outputs']['NATIVE'] for key in batch['members']
+                                  if self.state['items'][key]['group']==group and 'NATIVE' in self.state['items'][key]['outputs']]
+                        if not packages:continue
+                        relative=Path('native-indexed-v2')/group/batch['id']
+                        output=Path(self.cfg['local_output'])/'batches'/self.root.name/relative
+                        self.progress(phase='sealing',batch=batch['id'],group=group)
+                        collect(packages,output,batch_id=batch['id'],group=group)
+                        batch['outputs'][str(relative)]=str(output);self.save()
+                for purpose in ([] if self.cfg['output_profile']==NATIVE else self.cfg['purposes']):
                     for group in ('A','B'):
                         packages=[self.state['items'][key]['outputs'][purpose] for key in batch['members']
                                   if self.state['items'][key]['group']==group and purpose in self.state['items'][key]['outputs']]

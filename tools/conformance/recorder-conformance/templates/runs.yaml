@@ -1,0 +1,38 @@
+# 测试运行登记：每条测试 episode 一项。
+# 时间一律 UTC；人工动作时刻精确到秒即可。
+# 默认仅必测 S1（正常录制）；S2/S3/S4 校验功能均已保留，按需取消注释即可启用。
+
+runs:
+  - run_id: s1-normal-01
+    scenario: S1
+    episode_dir: /abs/path/to/<task_family>/<date>/<session_id>/<episode_id>
+    # 三级共享目录自动解析 ../_shared/ 与 episode.json assets 引用；必要时可显式覆盖：
+    # shared_dir: /abs/path/to/<session_id>/_shared
+    notes: ""
+    reference:
+      # 现场采集默认不要求双写未压缩深度 .npy（DP-002 为可选抽检）；如需抽检可填目录：
+      depth_raw_dir: null
+
+  # 以下均为可选检验场景（按需取消注释，并在 certification_target.yaml 中按需放入 required_scenarios 或 optional_scenarios）：
+
+  # 可选 S2：跨分片（超长录启用多文件分片时）
+  # - run_id: s2-shards-01
+  #   scenario: S2
+  #   episode_dir: /abs/path/to/...
+  #   notes: "分片阈值临时设为 64 MiB"
+
+  # 可选 S3：异常中断抢救（若启用中断恢复工具时）
+  # - run_id: s3-kill-01
+  #   scenario: S3
+  #   episode_dir: /abs/path/to/...
+  #   events:
+  #     - type: kill
+  #       at_utc: "2026-11-23T08:12:30Z"
+
+  # 可选 S4：单设备断连续录（若启用热插拔单路隔离续录时）
+  # - run_id: s4-unplug-01
+  #   scenario: S4
+  #   episode_dir: /abs/path/to/...
+  #   events:
+  #     - {type: unplug, device_id: rig, sensor_id: rig_cam_left, at_utc: "2026-11-23T08:20:00Z"}
+  #     - {type: replug, device_id: rig, sensor_id: rig_cam_left, at_utc: "2026-11-23T08:20:20Z"}

@@ -15,7 +15,7 @@ from convest.dagger.source import archive_units
 
 
 def config(tmp_path,source):
-    cfg=defaults();cfg.update(source=str(source),local_output=str(tmp_path/'output'),batch_size=2,stable_seconds=0,upload_raw=False,upload_202=False,upload_28=False)
+    cfg=defaults();cfg.update(output_profile='dagger_masked_30hz_v1',source=str(source),local_output=str(tmp_path/'output'),batch_size=2,stable_seconds=0,upload_raw=False,upload_202=False,upload_28=False)
     return validate(cfg)
 
 
@@ -27,6 +27,8 @@ def test_real_mcap_five_interventions_coarse_multiepisode_and_masks(tmp_path):
     before={str(p):digest(p) for p in (tmp_path/'raw').rglob('*') if p.is_file()}
     e=engine(tmp_path,config(tmp_path,tmp_path/'raw'));e.tick()
     items=list(e.state['items'].values());assert all(i['state']=='completed' for i in items),items
+    assert all(i['validation']['recorder_conformance']=='NOT_CHECKED' for i in items)
+    assert all(i['validation']['source_integrity']=='PASSED' for i in items)
     assert len(e.state['batches'])==1
     batch=e.state['batches'][0];assert len(batch['outputs'])==2
     for relative,output in batch['outputs'].items():
@@ -34,6 +36,8 @@ def test_real_mcap_five_interventions_coarse_multiepisode_and_masks(tmp_path):
         info=json.loads((root/'meta/info.json').read_text());assert info['total_videos']==6
         index=max(range(2),key=lambda j:pq.read_metadata(root/f'data/chunk-000/episode_{j:06d}.parquet').num_rows)
         first=pq.read_table(root/f'data/chunk-000/episode_{index:06d}.parquet').to_pydict()
+        assert np.asarray(first['observation.state']).shape[1]==58
+        assert np.asarray(first['action']).shape[1]==58
         assert len(set(first['coarse_stage_index']))==5
         assert set(first['recorded_stage'])=={'pickup','harvest_1','adjust_in_hand','harvest_2','return_stem'}
         annotations=json.loads((root/f'annotations/subtasks/coarse/episode_{index:06d}.json').read_text())
@@ -45,7 +49,19 @@ def test_real_mcap_five_interventions_coarse_multiepisode_and_masks(tmp_path):
             assert chunk['action_mask'][0,:29].all() and not chunk['action_mask'][0,29:].any()
             assert not chunk['action_mask'][12:].any()
         assert (root/'meta/dagger_batch.json').exists()
-        assert json.loads((root/'meta/platform_protocol.json').read_text())['speedup'] is False
+        protocol=json.loads((root/'meta/platform_protocol.json').read_text())
+        assert protocol['speedup'] is False
+        assert protocol['output_profile']=='dagger_masked_30hz_v1'
+        assert protocol['native_indexed_v2_compliant'] is False
+        nested=json.loads((root/'processing/episode_000000/platform_protocol.json').read_text())
+        assert nested['format_certification']['status']=='NOT_CHECKED'
+        assert nested['source_integrity']['status']=='PASSED'
+        standard=json.loads((root/'meta/stats.json').read_text())
+        assert standard['action']['count']==[info['total_frames']]
+        from convest.dagger.export import load_training_stats
+        trained=load_training_stats(root)
+        expected_masked=sum(np.asarray(pq.read_table(root/info['data_path'].format(episode_chunk=j//1000,episode_index=j))['dagger.action_mask'].to_pylist(),bool).sum(axis=0) for j in range(2))
+        np.testing.assert_array_equal(trained['action']['dimension_count'],expected_masked)
     assert before=={str(p):digest(p) for p in (tmp_path/'raw').rglob('*') if p.is_file()}
     again=engine(tmp_path,e.cfg);again.tick();assert len(again.state['batches'])==1
 
@@ -58,6 +74,8 @@ def test_all_grades_archive_ab_only_and_manual_seal(tmp_path):
         guard();calls.append((str(source),str(dest)));return {'status':'committed'}
     e.transfer=transfer;e.deliver_assets=lambda *args:asset_calls.append(args);e.tick()
     assert len(calls)==4 and len(asset_calls)==4
+    assert {Path(dest) for _,dest in calls}=={Path(cfg['raw_root'])/grade/'episode0' for grade in 'ABCD'}
+    assert all(Path(src).name==Path(dest).name for src,dest in calls)
     assert {i['group'] for i in e.state['items'].values() if i['outputs']}=={'A','B'}
     assert all(i['raw_state']=='uploaded' for i in e.state['items'].values())
     assert not e.state['batches'];write_json(e.root/'flush-request.json',{});e.tick()
@@ -71,7 +89,13 @@ def test_missing_annotations_explicit_enrichment_and_unknown_result(tmp_path):
     path=episode(tmp_path/'raw',interventions=1,missing=True,result='unknown');cfg=config(tmp_path,tmp_path/'raw')
     info=json.loads((path/'episode.json').read_text());info['dagger'].pop('operator_id',None)
     write_json(path/'episode.json',info);seal(path)
-    original=digest(path/'episode.json');e=engine(tmp_path,cfg);e.tick();assert next(iter(e.state['items'].values()))['state']=='needs_fix'
+    original=digest(path/'episode.json');e=engine(tmp_path,cfg);e.tick();item=next(iter(e.state['items'].values()))
+    assert item['state']=='converted',item
+    assert set(item['outputs'])=={'BC'} and 'RECAP' in item['excluded']
+    assert not (Path(item['outputs']['BC'])/'meta/annotation_enrichment.json').exists()
+    saved=json.loads((Path(item['outputs']['BC'])/'meta/episodes.jsonl').read_text())
+    raw=json.loads((path/'episode.json').read_text())
+    assert raw['dagger']['round'] is None and raw['dagger']['scenario_tag'] is None
     cfg.update(enrich_missing=True,success_criteria='采摘完成，番茄入篮并放回果梗',max_duration_s=120)
     e=engine(tmp_path,cfg);e.tick();item=next(iter(e.state['items'].values()));assert item['state']=='converted',item
     assert set(item['outputs'])=={'BC'} and 'RECAP' in item['excluded']

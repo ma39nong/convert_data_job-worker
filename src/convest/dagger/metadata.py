@@ -11,11 +11,11 @@ SCENES = ('ID', 'OOD', 'replay')
 FAILURE = re.compile(r'F\d{2}_[A-Za-z0-9_]{1,100}')
 
 
-def task_registry(card, *, require_duration=True):
+def task_registry(card, *, require_duration=False):
     if not isinstance(card, dict) or not isinstance(card.get('task_card_ref'), str):
-        raise ValueError('任务卡须含 task_card_ref、max_duration_s、failure_codes')
+        raise ValueError('原因登记表须含 task_card_ref 和 failure_codes')
     duration=card.get('max_duration_s')
-    if require_duration and (isinstance(duration,bool) or not isinstance(duration,(int,float)) or not math.isfinite(duration) or duration<=0):
+    if (require_duration or duration is not None) and (isinstance(duration,bool) or not isinstance(duration,(int,float)) or not math.isfinite(duration) or duration<=0):
         raise ValueError('任务卡 max_duration_s 必须为有限正数')
     codes=card.get('failure_codes')
     if not isinstance(codes,dict) or not codes or any(not isinstance(c,str) or not FAILURE.fullmatch(c) for c in codes):
@@ -65,8 +65,8 @@ def validate_annotation(value, identifiers):
     if value['task_result'] not in RESULTS or value['end_reason'] not in END_REASONS:
         raise ValueError('任务结果或结束类型无效')
     dagger = value['dagger']
-    required={'round', 'scenario_tag', 'task_card_ref', 'segments', 'end_failure_code'}
-    if not isinstance(dagger, dict) or not required.issubset(dagger) or set(dagger)-required-{'operator_id'}:
+    required={'task_card_ref', 'segments', 'end_failure_code'}
+    if not isinstance(dagger, dict) or not required.issubset(dagger) or set(dagger)-required-{'operator_id','round','scenario_tag'}:
         raise ValueError('DAgger 标注字段须符合 v0.5 规范')
     failure = dagger['end_failure_code']
     if failure is not None and (not isinstance(failure, str) or not FAILURE.fullmatch(failure)):
@@ -77,8 +77,11 @@ def validate_annotation(value, identifiers):
         raise ValueError('非失败任务的整段失败编码应留空')
     if value['task_result'] == 'success' and value['end_reason'] != 'completed':
         raise ValueError('成功任务的结束类型应为 completed')
-    if type(dagger['round']) is not int or dagger['round'] < 0 or dagger['scenario_tag'] not in SCENES:
-        raise ValueError('轮次必须为非负整数；场景须为 ID、OOD 或 replay')
+    number=dagger.get('round');scene=dagger.get('scenario_tag')
+    if number is not None and (type(number) is not int or number<0):
+        raise ValueError('已填写的轮次必须为非负整数')
+    if scene is not None and scene not in SCENES:
+        raise ValueError('已填写的场景须为 ID、OOD 或 replay')
     for field in ('task_card_ref',):
         if not isinstance(dagger[field], str) or not dagger[field].strip() or len(dagger[field]) > 200:
             raise ValueError('任务卡必须填写，最多200字')

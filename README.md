@@ -17,6 +17,7 @@
 | 要做的事 | 分支与入口 |
 | --- | --- |
 | 视频分段、逐颗标注、人工审核、标注导出 | 本分支 `subtasks-data-convert`，`scripts/start_subtasks.sh`，默认端口 **8766** |
+| 旧 MCAP 接管原因与整段评价补全 | 本分支 `subtasks-data-convert`，`scripts/start_legacy_review.sh`，默认端口 **8772**，[使用说明](docs/legacy-review.md) |
 | 原三路 RGB 增加主视角局部 ROI，生成四路数据包 | [`roi-four-view`](https://github.com/ma39nong/convert_data_job-worker/tree/roi-four-view)，[ROI 生成说明](https://github.com/ma39nong/convert_data_job-worker/blob/roi-four-view/docs/roi-four-view.md) |
 | 采集数据清洗、LeRobot 转换、服务器上传控制台 | `auto-convert-transfer-ui`，[工作站 GUI 说明](docs/gui.md) |
 | 原始清洗和转换命令行流程 | [`main`](https://github.com/ma39nong/convert_data_job-worker/tree/main) |

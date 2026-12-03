@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>旧样本字段补全</title><link rel="stylesheet" href="/style.css"></head>
+<body>
+<header><div class="brand">DAgger <span>旧样本字段补全</span></div><span class="header-note">回看接管 · 填写原因 · 保存原样本</span><span id="connection" class="pill">正在连接</span></header>
+<section class="library"><div class="library-heading"><div><h2>数据目录</h2><p>选择原始 MCAP 文件夹，逐条补全或修改人工评价。</p></div><button id="openFolder" class="primary">＋ 选择文件夹</button></div><div id="directories" class="directories"></div></section>
+<div class="workspace">
+<aside><div class="section-title">样本列表 <span id="count">0</span></div><input id="search" aria-label="搜索样本" placeholder="搜索样本名称或路径"><div class="filters"><select id="gradeFilter" aria-label="按质量等级筛选"><option value="">全部等级</option><option>A</option><option>B</option><option>C</option><option>D</option></select><select id="reviewFilter" aria-label="按补全状态筛选"><option value="">全部样本</option><option value="pending">待补全</option><option value="saved">已补全</option></select></div><div id="episodes"></div><p class="muted aside-note">A / B / C 保留原评级。<br>D 统一按新版“无效”处理。</p></aside>
+<main><div class="heading"><div><p id="subtitle" class="muted"></p><h1 id="title">选择一个样本</h1></div><div class="navigation"><button id="previous" disabled>上一条</button><button id="next" disabled>下一条</button><span id="grade" class="pill" hidden></span></div></div>
+<div id="message" role="status" aria-live="polite">选择文件夹后，从左侧打开样本。</div>
+<div id="loading" hidden><progress id="progress" max="1"></progress><p id="progressText">正在读取原始 MCAP…</p></div>
+<div id="empty" class="empty"><span class="empty-icon">▷</span><h2>从一次接管开始回看</h2><p>三路画面、接管区间与原因标注会显示在这里。</p></div>
+<section id="review" hidden>
+<div id="videos" class="videos"></div>
+<div class="player-controls"><button id="play" class="primary">播放</button><button id="back">−5 秒</button><button id="forward">＋5 秒</button><label>倍速 <select id="speed" aria-label="播放倍速"><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option></select></label><output id="time">0.00 / 0.00 秒</output></div>
+<input id="seek" type="range" min="0" max="1" step="0.001" value="0" aria-label="视频播放位置">
+<p class="shortcuts">空格 播放/暂停　← → 逐帧　Shift + ← → 快退/快进 5 秒　Ctrl/⌘ + S 保存</p>
+<div class="timeline-heading"><h2>人工接管时间轴</h2><span class="muted">包含保持与恢复等待 · 点击区间回看</span></div><canvas id="timeline" height="64" aria-label="人工接管区间时间轴"></canvas>
+<div id="diagnostics" role="alert" hidden></div>
+<form id="annotationForm"><fieldset id="annotationFields"><section class="annotation-card"><div class="card-heading"><h2>逐次接管原因</h2><span id="interventionCount" class="pill"></span></div><div id="segments"></div></section>
+<section class="annotation-card"><h2>整段评价</h2><div class="outcome-fields"><label>本次任务结果<select id="outcome" required aria-label="本次任务结果"></select></label><label id="failureField" hidden>本次没有完成的主要原因<select id="failure" aria-label="整段失败原因"></select></label></div><p id="outcomeHint" class="muted"></p></section></fieldset>
+<div class="savebar"><span id="saveState">未保存</span><div><button id="reload" type="button">重新加载</button><button id="save" type="submit" class="primary" disabled>保存到原样本</button></div></div><p class="save-note">保存会直接更新此样本中的评价及校验文件。</p></form>
+</section></main></div>
+<dialog id="folderDialog"><div class="dialog-heading"><div><h2>选择数据文件夹</h2><p class="muted">程序所在机器的文件夹路径，或该机器已挂载的 SFTP 地址。</p></div><button id="closeFolder" aria-label="关闭文件夹选择">×</button></div><label class="path-label">文件夹路径<input id="folderPath" placeholder="/data/... 或 sftp://user@host/data/..." aria-label="文件夹路径"></label><div class="button-row"><button id="folderUp">上一级</button><button id="browseFolder">浏览</button><button id="useFolder" class="primary">使用此文件夹</button></div><p id="folderMessage" role="status"></p><div id="folders"></div></dialog>
+<dialog id="leaveDialog"><h2>当前样本有未保存的修改</h2><p>切换前可以保存这次评价，或放弃本次修改。</p><div class="button-row"><button id="leaveCancel">继续编辑</button><button id="leaveDiscard">放弃修改并切换</button><button id="leaveSave" class="primary">保存并切换</button></div></dialog>
+<script src="/app.js"></script>
+</body></html>

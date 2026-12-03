@@ -15,6 +15,7 @@ conversion = ["pyarrow==19.0.1", "av==14.2.0"]
 training = ["pyarrow==19.0.1", "av==14.2.0", "scipy>=1.13,<2", "numba>=0.60,<1"]
 preview = ["opencv-python-headless>=4.8"]
 annotation = ["pyarrow==19.0.1", "av==14.2.0", "scipy>=1.13,<2"]
+legacy-review = ["av==14.2.0", "mcap>=1.2,<2", "mcap-ros2-support>=0.5,<1"]
 
 [project.scripts]
 bag-worker = "bag_worker.cli:main"
@@ -23,6 +24,7 @@ ingest-worker = "convest.ingest.cli:main"
 workflow-gui = "convest.gui.server:main"
 subtasks-review = "convest.subtasks.server:main"
 subtasks-data = "convest.subtasks.cli:main"
+legacy-review = "convest.legacy_review.server:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
@@ -35,3 +37,5 @@ testpaths = ["tests"]
 "convest.gui" = ["static/*.html", "static/*.css", "static/*.js", "static/*.png"]
 
 "convest.subtasks" = ["static/*.html", "static/*.css", "static/*.js", "qwen_prompt.txt", "qwen_fine_prompt.txt"]
+
+"convest.legacy_review" = ["static/*.html", "static/*.css", "static/*.js"]

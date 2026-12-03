@@ -3,7 +3,6 @@
 const $ = id => document.getElementById(id);
 const state = {token:'', catalog:{roots:[],episodes:[]}, root:'', id:null, doc:null,
   videos:[], times:[], baseline:'', dirty:false, busy:false, playing:false, clock:0, leave:null};
-const failures = new Set(['failure','safety','timeout']);
 const seconds = t => `${Number(t).toFixed(2)} 秒`;
 function message(text,error=false){$('message').textContent=text;$('message').classList.toggle('error',error);}
 function button(text,fn,cls=''){const b=document.createElement('button');b.type='button';b.textContent=text;b.className=cls;b.addEventListener('click',()=>run(fn));return b;}
@@ -30,9 +29,8 @@ function renderEpisodes(){
   if(!rows.length){const p=document.createElement('p');p.className='muted';p.textContent='没有匹配的样本';$('episodes').append(p);}
   updateButtons();
 }
-function review(){return {outcome:$('outcome').value,failure_code:failures.has($('outcome').value)?($('failure').value||null):null,
-  segments:[...$('segments').querySelectorAll('select')].map(s=>({intervention_id:Number(s.dataset.id),failure_code:s.value}))};}
-function valid(){if(!state.doc||state.doc.errors.length)return false;const r=review();return Boolean(r.outcome)&&(!failures.has(r.outcome)||Boolean(r.failure_code))&&r.segments.every(s=>s.failure_code);}
+function review(){return {segments:[...$('segments').querySelectorAll('select')].map(s=>({intervention_id:Number(s.dataset.id),failure_code:s.value}))};}
+function valid(){return Boolean(state.doc&&!state.doc.errors.length&&review().segments.every(s=>s.failure_code));}
 function updateButtons(){const rows=visibleEpisodes(),i=rows.findIndex(e=>e.id===state.id);$('previous').disabled=state.busy||i<=0;$('next').disabled=state.busy||i<0||i>=rows.length-1;
   $('openFolder').disabled=state.busy;$('annotationFields').disabled=state.busy;$('reload').disabled=state.busy;
   $('save').disabled=state.busy||!valid()||(!state.dirty&&state.doc?.annotated);
@@ -41,20 +39,16 @@ function markDirty(){state.dirty=JSON.stringify(review())!==state.baseline;$('sa
 function fillSelect(select,choices,value,placeholder){select.replaceChildren();const empty=document.createElement('option');empty.value='';empty.textContent=placeholder;select.append(empty);
   for(const row of choices){const o=document.createElement('option');o.value=row.value;o.textContent=row.label;select.append(o);}select.value=value||'';
 }
-function outcomeChanged(){const outcome=$('outcome').value;$('failureField').hidden=!failures.has(outcome);
-  $('outcomeHint').textContent=state.doc?.grade==='D'?'D 类统一为无效采集。每次接管原因仍需逐项填写。':failures.has(outcome)?'请选择本次没有完成的主要原因。':'任务结果与结束原因将按采集器相同规则保存。';
-}
 function renderForm(){const d=state.doc;$('segments').replaceChildren();$('interventionCount').textContent=`共 ${d.intervals.length} 次`;
   for(const row of d.intervals){const el=document.createElement('div');el.className='segment';el.dataset.id=row.intervention_id;
     const name=document.createElement('div');name.className='segment-title';name.textContent=`接管 ${row.intervention_id}`;const sides=document.createElement('small');sides.textContent=row.sides.map(s=>s==='left'?'左侧':'右侧').join(' / ');name.append(sides);
     const time=document.createElement('div');time.className='segment-time';time.textContent=`${row.start_seconds.toFixed(2)} – ${row.end_seconds.toFixed(2)} 秒`;
     if(row.incomplete){const warning=document.createElement('small');warning.textContent=row.open_end?'未闭合 · 显示至样本结束':'记录为未完成接管';time.append(warning);}
+    if(row.previous_reason){const warning=document.createElement('small');warning.textContent=`旧原因：${row.previous_reason}；请重新选择四项之一`;time.append(warning);}
     const select=document.createElement('select');select.required=true;select.dataset.id=row.intervention_id;select.setAttribute('aria-label',`接管 ${row.intervention_id} 原因`);fillSelect(select,d.reasons,row.failure_code,'请选择接管原因');select.addEventListener('change',markDirty);
     el.append(name,time,select,button('跳到该段',()=>seek(row.start_seconds)));$('segments').append(el);
   }
   if(!d.intervals.length){const p=document.createElement('p');p.className='muted';p.textContent=d.errors.length?'原始接管事件异常，无法生成可靠的接管列表。':'原始事件中没有人工接管，无需填写逐次原因。';$('segments').append(p);}
-  fillSelect($('outcome'),d.grade==='D'?d.outcomes.filter(o=>o.value==='invalid'):d.outcomes,d.outcome,'请选择任务结果');
-  fillSelect($('failure'),d.reasons,d.failure_code,'请选择整段失败原因');outcomeChanged();
   $('diagnostics').hidden=!d.errors.length;$('diagnostics').textContent=d.errors.join('；');
   state.baseline=JSON.stringify(review());state.dirty=false;markDirty();
 }
@@ -99,7 +93,6 @@ async function browse(path){const d=await api('/api/browse?path='+encodeURICompo
 async function openFolder(){$('folderDialog').showModal();try{await browse($('folderPath').value||state.catalog.roots[0]||state.catalog.home||'/');}catch(e){$('folderMessage').textContent=e.message;}}
 async function useFolder(){if(state.busy)return;state.busy=true;updateButtons();try{state.catalog=await api('/api/folder',{path:$('folderPath').value});state.root=state.catalog.roots.at(-1)||'';renderLibrary();$('folderDialog').close();message('目录已读取，请选择一个样本。');}finally{state.busy=false;updateButtons();}}
 $('annotationForm').addEventListener('submit',e=>{e.preventDefault();run(save);});
-$('outcome').addEventListener('change',()=>{outcomeChanged();markDirty();});$('failure').addEventListener('change',markDirty);
 $('play').addEventListener('click',()=>run(play));$('back').addEventListener('click',()=>seek(state.clock-5));$('forward').addEventListener('click',()=>seek(state.clock+5));$('seek').addEventListener('input',()=>seek(Number($('seek').value)));
 $('speed').addEventListener('change',()=>{for(const v of state.videos)v.playbackRate=Number($('speed').value);});
 $('timeline').addEventListener('click',e=>{if(!state.doc)return;const r=$('timeline').getBoundingClientRect(),t=(e.clientX-r.left)/r.width*state.doc.duration;const row=state.doc.intervals.find(s=>t>=s.start_seconds&&t<=s.end_seconds);seek(row?row.start_seconds:t);});

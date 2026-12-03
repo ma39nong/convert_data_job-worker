@@ -113,9 +113,9 @@ def sample(tmp_path):
     return root, cache, data
 
 
-def request(doc, outcome="success", failure=None):
-    return dict(version=doc["version"], review=dict(outcome=outcome, failure_code=failure, segments=[
-        dict(intervention_id=r["intervention_id"], failure_code="F01_pick_offset") for r in doc["intervals"]]))
+def request(doc):
+    return dict(version=doc["version"], review=dict(segments=[
+        dict(intervention_id=r["intervention_id"], failure_code="F01_early") for r in doc["intervals"]]))
 
 
 @pytest.mark.parametrize("has_old_idle_report", [False, True])
@@ -151,9 +151,10 @@ def test_native_clock_preview_and_save_roundtrip(sample):
     doc = model.document(root, data)
     assert [(r["intervention_id"], r["start_seconds"], r["end_seconds"]) for r in doc["intervals"]] == [(1, .25, .8), (2, 1.2, 1.7)]
     saved = model.save(root, data, request(doc), cache)
-    assert saved["outcome"] == "success" and saved["annotated"]
+    assert saved["annotated"] and "outcomes" not in saved
     info = model.read_json(root / "episode.json")
-    assert info["task_result"] == "success" and info["end_reason"] == "completed"
+    assert info["task_result"] == "unknown" and info["end_reason"] == "operator stop"
+    assert info["dagger"]["end_failure_code"] is None
     assert info["execution_stop_reason"] == "operator stop"
     assert info["quality"]["annotation"] == {k: info[k] for k in ("task_result", "end_reason", "dagger")}
     assert info["annotation_revision"] == info["quality"]["revision"] == 2
@@ -167,28 +168,21 @@ def test_native_clock_preview_and_save_roundtrip(sample):
         assert (root / name).read_bytes() == original[name]
     model.integrity(root, data["raw_hashes"])
     assert media.build(root, cache) == data  # Annotation changes never invalidate native-video cache.
-    changed = request(saved, "failure", "F06_drop")
-    changed["review"]["segments"][0]["failure_code"] = "F02_slip"
+    changed = request(saved)
+    changed["review"]["segments"][0]["failure_code"] = "F02_retry"
     reread = model.save(root, data, changed, cache)
-    assert reread["failure_code"] == "F06_drop" and reread["intervals"][0]["failure_code"] == "F02_slip"
+    assert reread["intervals"][0]["failure_code"] == "F02_retry"
     with pytest.raises(ValueError, match="其他窗口"):
         model.save(root, data, changed, cache)
-
-
-@pytest.mark.parametrize("outcome", model.OUTCOMES)
-def test_all_capture_outcome_mappings(sample, outcome):
-    root, cache, data = sample
-    saved = model.save(root, data, request(model.document(root, data), outcome, "F99_other"), cache)
-    info = model.read_json(root / "episode.json")
-    assert (info["task_result"], info["end_reason"]) == model.OUTCOMES[outcome][1:]
-    assert saved["failure_code"] == ("F99_other" if outcome in {"failure", "safety", "timeout"} else None)
 
 
 def test_missing_duplicate_and_unregistered_reasons_do_not_write(sample):
     root, cache, data = sample
     doc = model.document(root, data)
     before = (root / "episode.json").read_bytes()
-    variants = [request(doc, "failure"), request(doc), request(doc), request(doc)]
+    variants = [request(doc), request(doc), request(doc), request(doc), request(doc)]
+    variants[0]["review"]["segments"][0]["failure_code"] = ""
+    variants[4]["review"]["outcome"] = "success"
     variants[1]["review"]["segments"].pop()
     variants[2]["review"]["segments"][1]["intervention_id"] = 1
     variants[3]["review"]["segments"][0]["failure_code"] = "F88_made_up"
@@ -198,16 +192,87 @@ def test_missing_duplicate_and_unregistered_reasons_do_not_write(sample):
         assert (root / "episode.json").read_bytes() == before
 
 
-def test_d_uses_new_invalid_semantics_and_existing_sidecar(tmp_path):
+@pytest.mark.parametrize("existing_mask", range(8))
+def test_only_missing_result_fields_get_null(sample, existing_mask):
+    root, cache, data = sample
+    info = model.read_json(root / "episode.json")
+    expected = {}
+    for bit, (name, value) in enumerate([
+        ("task_result", "failure"), ("end_reason", "abort_unrecoverable"),
+        ("end_failure_code", "F06_drop"),
+    ]):
+        obj = info.setdefault("dagger", {}) if name == "end_failure_code" else info
+        obj.pop(name, None)
+        if existing_mask & (1 << bit):
+            obj[name] = value
+        expected[name] = value if name in obj else None
+    old_history = deepcopy(info["quality"]["history"])
+    (root / "episode.json").write_bytes(model.encoded(info))
+    seal(root)
+    model.save(root, data, request(model.document(root, data)), cache)
+    saved = model.read_json(root / "episode.json")
+    for obj in (saved, saved["quality"]["annotation"]):
+        assert obj["task_result"] == expected["task_result"]
+        assert obj["end_reason"] == expected["end_reason"]
+        assert obj["dagger"]["end_failure_code"] == expected["end_failure_code"]
+    assert saved["quality"]["history"][:-1] == old_history
+    model.integrity(root, data["raw_hashes"])
+
+
+def test_existing_nulls_and_different_historical_copies_are_preserved(sample):
+    root, cache, data = sample
+    info = model.read_json(root / "episode.json")
+    info.update(task_result=None, end_reason=None, dagger=dict(end_failure_code=None))
+    info["quality"]["annotation"] = dict(task_result="failure", end_reason="timeout",
+                                          dagger=dict(end_failure_code="F99_other"))
+    info["quality"]["operator_review"] = dict(outcome="timeout", failure_code="F99_other")
+    (root / "episode.json").write_bytes(model.encoded(info))
+    seal(root)
+    model.save(root, data, request(model.document(root, data)), cache)
+    saved = model.read_json(root / "episode.json")
+    assert saved["task_result"] is saved["end_reason"] is saved["dagger"]["end_failure_code"] is None
+    annotation = saved["quality"]["annotation"]
+    assert annotation["task_result"] == "failure" and annotation["end_reason"] == "timeout"
+    assert annotation["dagger"]["end_failure_code"] == "F99_other"
+    assert saved["quality"]["operator_review"]["outcome"] == "timeout"
+    assert saved["quality"]["operator_review"]["failure_code"] == "F99_other"
+
+
+@pytest.mark.parametrize("code", model.REASONS)
+def test_each_current_reason_can_be_saved(sample, code):
+    root, cache, data = sample
+    req = request(model.document(root, data))
+    for row in req["review"]["segments"]:
+        row["failure_code"] = code
+    saved = model.save(root, data, req, cache)
+    assert {r["failure_code"] for r in saved["intervals"]} == {code}
+
+
+def test_old_reasons_require_explicit_reselection(sample):
+    root, cache, data = sample
+    info = model.read_json(root / "episode.json")
+    info["dagger"] = dict(task_card_ref=model.LEGACY_BUILTIN["task_card_ref"],
+                          segments=[dict(intervention_id=i, failure_code="F01_pick_offset") for i in (1, 2)])
+    (root / "episode.json").write_bytes(model.encoded(info))
+    seal(root)
+    doc = model.document(root, data)
+    assert all(r["previous_reason"] == "抓偏／没对准／空抓" for r in doc["intervals"])
+    invalid = request(doc)
+    invalid["review"]["segments"][0]["failure_code"] = "F01_pick_offset"
+    with pytest.raises(ValueError, match="每次接管"):
+        model.save(root, data, invalid, cache)
+    model.save(root, data, request(doc), cache)
+    assert all(r["previous_reason"] is None for r in model.document(root, data)["intervals"])
+
+
+def test_d_preserves_existing_results_and_updates_existing_sidecar(tmp_path):
     root = episode(tmp_path / "source/D/episode2", grade="D", sidecar=True)
     data = media.build(root, tmp_path / "cache")
     doc = model.document(root, data)
-    assert doc["outcome"] == "invalid" and doc["grade_label"] == "无效"
-    with pytest.raises(ValueError, match="D 类"):
-        model.save(root, data, request(doc), tmp_path / "cache")
-    model.save(root, data, request(doc, "invalid"), tmp_path / "cache")
+    assert doc["grade_label"] == "无效"
+    model.save(root, data, request(doc), tmp_path / "cache")
     info = model.read_json(root / "episode.json")
-    assert info["quality"]["label"] == "无效" and info["end_reason"] == "invalid"
+    assert info["quality"]["label"] == "无效" and info["end_reason"] == "operator stop"
     assert model.read_json(root / "data_quality.json") == info["quality"]
     model.integrity(root, data["raw_hashes"])
 
@@ -220,9 +285,7 @@ def test_zero_and_unclosed_interventions(tmp_path, events, open_end, expected):
     assert len(doc["intervals"]) == expected
     if open_end:
         assert doc["intervals"][-1]["open_end"] and doc["intervals"][-1]["end_seconds"] == 2.05
-        with pytest.raises(ValueError, match="未闭合"):
-            model.save(root, data, request(doc), tmp_path / "cache")
-    model.save(root, data, request(doc, "unfinished"), tmp_path / "cache")
+    model.save(root, data, request(doc), tmp_path / "cache")
 
 
 def test_bad_event_pair_is_diagnostic_and_blocks_save(sample):
@@ -270,13 +333,13 @@ def test_tamper_and_raw_change_are_rejected(sample):
         model.document(root, data)
 
 
-def test_save_preserves_background_fields_and_archived_choices(sample):
+def test_save_preserves_background_and_versions_archived_taxonomy(sample):
     root, cache, data = sample
     model.save(root, data, request(model.document(root, data)), cache)
     info = model.read_json(root / "episode.json")
     for obj in (info["dagger"], info["quality"]["annotation"]["dagger"]):
         obj.update(round=3, scenario_tag="OOD", operator_id="operator-1")
-    card = deepcopy(model.BUILTIN)
+    card = deepcopy(model.LEGACY_BUILTIN)
     card["failure_codes"]["F08_custom"] = "历史自定义原因"
     card["max_duration_s"] = 300
     card_path = root.parent.parent / "_shared/custom.yaml"
@@ -286,12 +349,19 @@ def test_save_preserves_background_fields_and_archived_choices(sample):
     (root / "episode.json").write_bytes(model.encoded(info))
     seal(root)
     doc = model.document(root, data)
-    assert "F08_custom" in {r["value"] for r in doc["reasons"]}
-    req = request(doc, "failure", "F08_custom")
+    assert {r["value"] for r in doc["reasons"]} == set(model.REASONS)
+    original_card = card_path.read_bytes()
+    req = request(doc)
     model.save(root, data, req, cache)
     saved = model.read_json(root / "episode.json")
     assert saved["dagger"]["round"] == 3 and saved["dagger"]["scenario_tag"] == "OOD"
     assert saved["dagger"]["operator_id"] == "operator-1" and saved["annotation_status"] == "COMPLETE"
+    assert card_path.read_bytes() == original_card
+    current_card, new_path = model.task_card(root, saved)
+    assert new_path != card_path and current_card["failure_codes"] == model.REASONS
+    assert current_card["max_duration_s"] == 300
+    assert current_card["task_card_ref"] != card["task_card_ref"]
+    model.integrity(root, data["raw_hashes"])
 
 
 def test_failed_write_restores_original_files(sample, monkeypatch):
@@ -401,23 +471,22 @@ def test_browser_three_videos_timeline_keyboard_and_save(sample, tmp_path):
             assert float(page.locator("#seek").input_value()) == .05
             page.get_by_role("button", name="跳到该段").nth(1).click()
             assert float(page.locator("#seek").input_value()) == 1.2
-            page.get_by_label("接管 1 原因", exact=True).select_option("F02_slip")
-            page.get_by_label("接管 2 原因", exact=True).select_option("F01_pick_offset")
-            page.get_by_label("本次任务结果", exact=True).select_option("failure")
-            assert page.get_by_label("整段失败原因", exact=True).is_visible()
-            page.get_by_label("整段失败原因", exact=True).select_option("F06_drop")
+            page.get_by_label("接管 1 原因", exact=True).select_option("F02_retry")
+            page.get_by_label("接管 2 原因", exact=True).select_option("F01_early")
+            assert page.locator("#outcome, #failure, #failureField").count() == 0
+            assert page.get_by_label("接管 1 原因", exact=True).locator("option").all_text_contents() == ["请选择接管原因", "early", "retry", "roll", "other"]
             page.get_by_role("button", name="下一条", exact=True).click()
             assert page.locator("#leaveDialog").is_visible()
             page.get_by_role("button", name="继续编辑", exact=True).click()
-            assert page.get_by_label("接管 1 原因", exact=True).input_value() == "F02_slip"
+            assert page.get_by_label("接管 1 原因", exact=True).input_value() == "F02_retry"
             # Save hotkey must also work while a dropdown has focus.
-            page.get_by_label("整段失败原因", exact=True).focus()
+            page.get_by_label("接管 1 原因", exact=True).focus()
             page.keyboard.press("Control+s")
             playwright.expect(page.locator("#saveState")).to_have_text("已保存")
-            assert model.read_json(root / "episode.json")["dagger"]["end_failure_code"] == "F06_drop"
+            assert model.read_json(root / "episode.json")["dagger"]["end_failure_code"] is None
             page.get_by_role("button", name="重新加载", exact=True).click()
             page.wait_for_selector("#review:not([hidden])")
-            assert page.get_by_label("接管 1 原因", exact=True).input_value() == "F02_slip"
+            assert page.get_by_label("接管 1 原因", exact=True).input_value() == "F02_retry"
             page.screenshot(path=str(tmp_path / "legacy-review-wide.png"), full_page=True)
             page.set_viewport_size({"width": 700, "height": 1000})
             assert page.locator("body").evaluate("e=>e.scrollWidth<=window.innerWidth")

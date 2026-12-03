@@ -1,6 +1,6 @@
 """Operator annotations and integrity-preserving, in-place metadata updates.
 
-The vocabulary and outcome mapping follow fr3_sharpa_control/operator_review.py
+The vocabulary follows fr3_sharpa_control/operator_review.py
 in ma39nong/franka3-sharpa-pi05. Raw control events are always authoritative.
 """
 from contextlib import contextmanager
@@ -16,15 +16,11 @@ import time
 
 import yaml
 
-OUTCOMES = {
-    "success": ("任务完成", "success", "completed"),
-    "failure": ("任务失败，无法继续", "failure", "abort_unrecoverable"),
-    "unfinished": ("未完成／无法判断", "unknown", "operator_stop"),
-    "safety": ("因安全风险停止", "failure", "abort_safety"),
-    "timeout": ("超时停止", "failure", "timeout"),
-    "invalid": ("无效采集（误触、外部干扰等）", "unknown", "invalid"),
-}
-BUILTIN = {
+REASONS = {"F01_early": "early", "F02_retry": "retry", "F03_roll": "roll", "F04_other": "other"}
+BUILTIN = dict(task_card_ref="sharpa_operator_review@2", max_duration_s=None,
+               definition_status="review_taxonomy_only", failure_codes=REASONS.copy())
+# Resolve unarchived historical references without changing their original meaning.
+LEGACY_BUILTIN = {
     "task_card_ref": "sharpa_operator_review@1", "max_duration_s": None,
     "definition_status": "review_taxonomy_only",
     "failure_codes": {
@@ -149,6 +145,15 @@ def validate_card(card):
     return card
 
 
+def current_task_card(card):
+    card = deepcopy(validate_card(card))
+    if card["failure_codes"] != REASONS:
+        card["failure_codes"] = REASONS.copy()
+        identity = hashlib.sha256(json.dumps(card, sort_keys=True).encode()).hexdigest()
+        card["task_card_ref"] = card["task_card_ref"].split("@", 1)[0] + "@" + identity[:24]
+    return card
+
+
 def task_card(directory, info):
     root = Path(directory)
     quality = info.get("quality") or {}
@@ -162,8 +167,9 @@ def task_card(directory, info):
             raise ValueError("原样本原因登记表哈希不匹配")
         return validate_card(yaml.safe_load(path.read_text())), path
     configured = (quality.get("review_context") or {}).get("task_card")
-    card = validate_card(configured) if configured is not None else BUILTIN
     expected_ref = (info.get("dagger") or {}).get("task_card_ref")
+    default = LEGACY_BUILTIN if expected_ref == LEGACY_BUILTIN["task_card_ref"] else BUILTIN
+    card = validate_card(configured) if configured is not None else default
     if expected_ref and expected_ref != card["task_card_ref"]:
         raise ValueError("原标注使用了其他原因登记表，但缺少该表的归档引用")
     # Reuse a matching existing shared registry, including above the extra legacy folder.
@@ -211,21 +217,17 @@ def document(directory, media):
         errors.append(str(exc))
     q = info.get("quality") or {}
     annotation = q.get("annotation") or {k: info.get(k) for k in ("task_result", "end_reason", "dagger")}
-    outcome = next((k for k, (_, result, end) in OUTCOMES.items()
-                    if (annotation.get("task_result"), annotation.get("end_reason")) == (result, end)), "")
-    if q.get("grade") == "D":
-        outcome = "invalid"
     dagger = annotation.get("dagger") or {}
     reasons = {r["intervention_id"]: r.get("failure_code", "") for r in dagger.get("segments") or []}
     for row in intervals:
         row["start_seconds"] = (row["start_ns"] - media["origin_ns"]) / 1e9
         row["end_seconds"] = (row["end_ns"] - media["origin_ns"]) / 1e9
         row["failure_code"] = reasons.get(row["intervention_id"], "")
+        row["previous_reason"] = (card["failure_codes"].get(row["failure_code"], row["failure_code"])
+                                  if row["failure_code"] and row["failure_code"] not in REASONS else None)
     return dict(version=snapshot(root), path=str(root), name=root.name, grade=q.get("grade"),
-                grade_label=GRADES.get(q.get("grade"), "未评级"), outcome=outcome,
-                failure_code=dagger.get("end_failure_code"), intervals=intervals, errors=errors,
-                reasons=[dict(value=k, label=v) for k, v in card["failure_codes"].items()],
-                outcomes=[dict(value=k, label=v[0]) for k, v in OUTCOMES.items()],
+                grade_label=GRADES.get(q.get("grade"), "未评级"), intervals=intervals, errors=errors,
+                reasons=[dict(value=k, label=v) for k, v in REASONS.items()],
                 duration=media["duration"], videos=media["videos"], media_key=media["cache_key"],
                 annotation_status=q.get("annotation_status"), annotated=bool(q.get("annotation")))
 
@@ -266,19 +268,18 @@ def save(directory, media, request, cache):
         if current["errors"]:
             raise ValueError("；".join(current["errors"]))
         review = request.get("review")
-        if not isinstance(review, dict) or set(review) != {"outcome", "failure_code", "segments"}:
-            raise ValueError("请完整填写任务结果和逐次接管原因")
-        key = review["outcome"]
-        if not isinstance(key, str) or key not in OUTCOMES:
-            raise ValueError("请选择任务结果")
-        if current["grade"] == "D" and key != "invalid":
-            raise ValueError("D 类按新版统一为无效采集")
-        _, result, end = OUTCOMES[key]
-        if end == "completed" and any(r["incomplete"] for r in current["intervals"]):
-            raise ValueError("接管段未闭合或未完成，不能标为任务完成")
+        if (not isinstance(review, dict) or "segments" not in review
+                or set(review) - {"outcome", "failure_code", "segments"}):
+            raise ValueError("请完整填写逐次接管原因")
+        if review.get("outcome") is not None or review.get("failure_code") is not None:
+            raise ValueError("任务结果已取消填写，请刷新页面后重试")
         info = read_json(root / "episode.json")
         card, card_path = task_card(root, info)
-        codes = card["failure_codes"]
+        revised_card = current_task_card(card)
+        if revised_card != card:
+            card_path = None
+        card = revised_card
+        codes = REASONS
         rows = review["segments"]
         if not isinstance(rows, list):
             raise ValueError("接管原因列表无效")
@@ -293,9 +294,6 @@ def save(directory, media, request, cache):
                 raise ValueError("请为每次接管选择一个原因")
         if sorted(actual) != identifiers:
             raise ValueError("接管标注与原始事件不一致，不能遗漏或重复")
-        failure = review["failure_code"] if result == "failure" else None
-        if result == "failure" and (not isinstance(failure, str) or failure not in codes):
-            raise ValueError("请选择整段失败原因")
         q = deepcopy(info.get("quality") or {})
         old = q.get("annotation", {}).get("dagger") or info.get("dagger") or {}
         context = q.get("review_context") or {}
@@ -303,8 +301,20 @@ def save(directory, media, request, cache):
         dagger.update(round=old.get("round", context.get("round")),
                       scenario_tag=old.get("scenario_tag", context.get("scenario_tag")),
                       operator_id=old.get("operator_id", context.get("operator_id", "")), task_card_ref=card["task_card_ref"],
-                      segments=deepcopy(rows), end_failure_code=failure)
-        annotation = dict(task_result=result, end_reason=end, dagger=dagger)
+                      segments=deepcopy(rows))
+        # Preserve existing values at each stored location; only missing keys get null.
+        top_dagger = deepcopy(info.get("dagger") or {})
+        for name, value in dagger.items():
+            if name != "end_failure_code":
+                top_dagger[name] = deepcopy(value)
+        top_dagger.setdefault("end_failure_code", None)
+        dagger.setdefault("end_failure_code", None)
+        info.setdefault("task_result", None)
+        info.setdefault("end_reason", None)
+        annotation = deepcopy(q.get("annotation") or {})
+        annotation.setdefault("task_result", info["task_result"])
+        annotation.setdefault("end_reason", info["end_reason"])
+        annotation["dagger"] = dagger
         duration = card.get("max_duration_s")
         complete = (type(dagger["round"]) is int and dagger["round"] >= 0
                     and dagger["scenario_tag"] in ("ID", "OOD", "replay")
@@ -320,8 +330,11 @@ def save(directory, media, request, cache):
                      annotation=deepcopy(annotation))
         q.update(event)
         q.setdefault("history", []).append(deepcopy(event))
-        q.update(annotation_status=status, annotation_required=True,
-                 operator_review=dict(outcome=key, failure_code=failure, segments=deepcopy(rows)))
+        review_record = deepcopy(q.get("operator_review") or {})
+        review_record.setdefault("outcome", None)
+        review_record.setdefault("failure_code", None)
+        review_record["segments"] = deepcopy(rows)
+        q.update(annotation_status=status, annotation_required=True, operator_review=review_record)
         if card_path is None:
             # A missing registry needs a shared asset, never a second episode package.
             shared_root = root.parent.parent if root.parent.name in {"A", "B", "C", "D"} else root.parent
@@ -336,7 +349,7 @@ def save(directory, media, request, cache):
         asset = dict(path=os.path.relpath(card_path, root), sha256=digest(card_path))
         q["task_card_asset"] = asset
         info.setdefault("execution_stop_reason", q.get("execution", {}).get("reason") or info.get("end_reason"))
-        info.update(annotation)
+        info["dagger"] = top_dagger
         info.update(quality=q, annotation_revision=revision, annotation_status=status)
         info.setdefault("assets", {})["task_card_ref"] = deepcopy(asset)
         info.setdefault("run_summary", {}).setdefault("recording.json", {})["intervention_ids"] = identifiers
@@ -362,7 +375,8 @@ def save(directory, media, request, cache):
                 atomic_write(root / name, content)
                 written.append(name)
             saved = document(root, media)
-            if saved["outcome"] != key or saved["failure_code"] != failure:
+            if ({r["intervention_id"]: r["failure_code"] for r in saved["intervals"]}
+                    != {r["intervention_id"]: r["failure_code"] for r in rows}):
                 raise ValueError("保存回读不一致")
             return saved
         except BaseException:

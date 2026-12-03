@@ -18,7 +18,7 @@
 
 | 内容 | 目标根目录 | 根目录下结构 |
 |---|---|---|
-| 202 原始 MCAP | `/data/data-demo/real/tomato/data/mcap/sharpa/full-block-more/dagger-data-early` | `A或B或C或D/原录制名_来源版本/`；共享资产保留相对引用层级 |
+| 202 原始 MCAP | `/data/data-demo/real/tomato/data/mcap/sharpa/full-block-more/dagger-data-early` | `A或B或C或D/原录制名（如 episode209）/`；共享资产保留相对引用层级 |
 | 202 LeRobot | `/data/data-demo/real/tomato/data/lerobot/sharpa/full-block-more/dagger-data-early` | `BC或RECAP/three-view或four-view/A或B/批次/` |
 | 28 normal | `/mnt/data/train_platform/datasets/tomato_sharpa/normal/full-block-more/dagger/dagger-data-early` | 同上 |
 

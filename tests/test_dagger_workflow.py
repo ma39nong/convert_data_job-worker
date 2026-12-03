@@ -61,6 +61,8 @@ def test_all_grades_archive_ab_only_and_manual_seal(tmp_path):
     e.verify_backup=offline
     e.transfer=transfer;e.deliver_assets=lambda *args:asset_calls.append(args);e.tick()
     assert len(calls)==4 and len(asset_calls)==4
+    assert {Path(dest) for _,dest in calls}=={Path(cfg['raw_root'])/grade/'episode0' for grade in 'ABCD'}
+    assert all(Path(src).name==Path(dest).name for src,dest in calls)
     assert {i['group'] for i in e.state['items'].values() if i['outputs']}=={'A','B'}
     assert all(i['raw_state']=='uploaded' for i in e.state['items'].values())
     assert not e.state['batches'];write_json(e.root/'flush-request.json',{});e.tick()

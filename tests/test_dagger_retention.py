@@ -159,3 +159,18 @@ def test_batch_partial_deletion_resumes_after_restart(tmp_path,monkeypatch):
     again.tick();batch=again.state['batches'][0]
     assert batch['release']['status']=='released'
     assert all(not (Path(p)/'data').exists() for p in batch['outputs'].values())
+
+
+def test_original_episode_name_and_legacy_receipt_verification(tmp_path):
+    e,raw,remotes,_=setup(tmp_path)
+    e.scan();item=next(iter(e.state['items'].values()));e.archive(item)
+    destination=Path(e.cfg['raw_root'])/'A'/raw.name
+    assert item['raw_destination']==str(destination)
+    retention.verify_raw(e,item)
+    # Previously uploaded suffixed archives still verify against their exact receipt.
+    legacy=destination.with_name(raw.name+'_'+item['id'][:10])
+    key=next(iter(remotes));remotes[(str(legacy),key[1])]=remotes.pop(key)
+    item['raw_destination']=str(legacy)
+    retention.verify_raw(e,item)
+    item['raw_destination']=str(destination.with_name('episode999'))
+    with pytest.raises(ValueError,match='备份凭据'):retention.verify_raw(e,item)

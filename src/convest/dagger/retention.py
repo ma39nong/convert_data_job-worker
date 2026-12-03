@@ -63,7 +63,10 @@ def release_trees(engine,record,paths,trees=None):
 
 def verify_raw(engine,item):
     cfg=engine.cfg
-    destination=Path(cfg['raw_root'])/item['group']/(item['episode']+'_'+item['id'][:10])
+    destination=Path(cfg['raw_root'])/item['group']/item['episode']
+    # Existing upload receipts keep their original destination; new archives do not add suffixes.
+    legacy=destination.with_name(item['episode']+'_'+item['id'][:10])
+    if item.get('raw_destination')==str(legacy):destination=legacy
     if (item.get('raw_state')!='uploaded' or not item.get('raw_receipt')
         or item.get('raw_server')!=cfg['data_server'] or item.get('raw_destination')!=str(destination)
         or not item.get('raw_files') or 'raw_assets' not in item):

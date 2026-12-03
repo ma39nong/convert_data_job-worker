@@ -68,7 +68,7 @@ class Engine:
             item['raw_state']='disabled';return
         if item['raw_state']=='uploaded' or item.get('raw_retry',0)>time.time():return
         path=Path(item['source'])
-        destination=Path(self.cfg['raw_root'])/item['group']/(item['episode']+'_'+item['id'][:10])
+        destination=Path(self.cfg['raw_root'])/item['group']/item['episode']
         def progress(**kw):self.progress(phase='raw_upload',episode=item['episode'],group=item['group'],**{k:v for k,v in kw.items() if k!='phase'})
         try:
             files=manifest(path);self.guard(item)

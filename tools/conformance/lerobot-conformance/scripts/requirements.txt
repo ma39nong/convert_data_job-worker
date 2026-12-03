@@ -1,0 +1,8 @@
+numpy>=1.24
+pyarrow>=14
+av>=14
+Pillow>=9
+mcap>=1.2
+mcap-ros2-support>=0.5
+PyYAML>=6
+

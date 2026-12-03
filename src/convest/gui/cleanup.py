@@ -214,6 +214,18 @@ def scan(root, apply=False, progress=lambda value: None):
                     raise ValueError('Run route ownership mismatch')
             if spec['training'].get('capture', spec['capture']) != spec['capture']:
                 raise ValueError('Capture configuration mismatch')
+            if spec.get('task',{}).get('output_profile')=='native_indexed_v2':
+                from .native_worker import cleanup,load
+                from . import raw_archive
+                with (run/'supervisor.lock').open('a') as lock:
+                    fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+                    state=load(spec)
+                    item.update(status='checked',tasks=[{'batch':b['id'],'released':b.get('released',False),'state':b['state']} for b in state['batches']])
+                    if apply:
+                        with raw_archive.context(spec) as archive:
+                            for batch in state['batches']:
+                                if batch['state']=='uploaded':cleanup(spec,state,batch,archive)
+                result.append(item);progress(result);continue
             with ExitStack() as stack:
                 for path in [run / 'supervisor.lock', *[run / role / 'state' / (kind + '.lock')
                              for role in ('capture', 'training') for kind in ('processing', 'upload')]]:

@@ -36,7 +36,7 @@
               <option value="mcap">MCAP（新采集默认）</option>
               <option value="rosbag">ROSbag（SQLite3 历史格式）</option>
             </select></label>
-            <p class="hint">原包格式决定读取及202备份目录；本轮仍生成现有30Hz LeRobot，normal/speedup流程不变。旧任务保留原格式，修改后保存并重新开始。</p>
+            <p class="hint" id="output-profile-hint"></p>
             <div class="two-fields">
               <label>项目<input id="project" data-task="project" /></label
               ><label
@@ -220,7 +220,7 @@
               <label class="checkbox"><input type="checkbox" data-task="convert_hand_tactile" checked />转换双手触觉</label>
               <select data-task="hand_tactile_missing_policy" aria-label="双手触觉缺失处理"><option value="error">报错</option><option value="skip">跳过（补零）</option></select>
             </div>
-            <p class="hint">缺失处理：跳过＝补零并标记未采集；报错＝整条不转换、继续下一条。仅对勾选模态生效。</p>
+            <p class="hint">旧版：跳过＝补零并标记未采集，报错＝整条不转换。新版原生：保留勾选模态的实际原生流，未采集明确标记，不补零；存储不重采样，normal/speedup通过配套加载器生成。</p>
             </div>
           </section>
         </article>
@@ -242,6 +242,14 @@
             </div>
             <span id="train-chip" class="connection-chip">连接中…</span>
           </div>
+          <label>训练采样率<select id="training_fps" data-task="training_fps"><option value="30">30Hz</option><option value="20">20Hz</option><option value="10">10Hz</option></select></label>
+          <p id="training-rate-hint" class="hint">选择训练对齐频率，normal和speedup按同一频率落盘；不改变202原生母本。</p>
+          <div id="native-training-settings" hidden>
+            <label>原生 LeRobot 存储父目录<div class="path-field"><input id="native_root" data-task="native_root" /><button data-browse="native_root">浏览</button></div></label>
+            <p class="hint">旧版原生加载计划，仅保留历史队列兼容。新建任务按右侧频率实际生成normal/speedup。</p>
+            <div id="native-training-preview" class="preview-content"></div>
+          </div>
+          <div id="legacy-training-settings">
           <div class="destination-first">
             <div class="destination-content">
               <label
@@ -254,7 +262,7 @@
                   </button>
                 </div></label
               >
-              <p class="hint">
+              <p class="hint" id="normal-behavior-hint">
                 保留全部轨迹与帧，移除训练暂不使用的深度和触觉字段。
               </p>
               <details class="destination-preview" open>
@@ -279,7 +287,7 @@
                   </button>
                 </div></label
               >
-              <p class="hint">
+              <p class="hint" id="speedup-behavior-hint">
                 在本机做轨迹时间压缩，同步处理图像，保持原始帧率。
               </p>
               <details class="destination-preview" open>
@@ -292,6 +300,7 @@
               </details>
               <p class="hint">封包、202备份和训练两版交付确认后，自动释放本机大文件。</p>
             </div>
+          </div>
           </div>
           <details class="server-settings">
             <summary>SSH 连接设置</summary>

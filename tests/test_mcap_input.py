@@ -148,11 +148,11 @@ def test_new_default_and_old_queue_migration(tmp_path,monkeypatch):
     settings=config.defaults();t=settings['tasks'][0]
     assert t['input_format']=='mcap' and '/mcap/' in config.default_upload_paths(t)['raw_root']
     # Old settings without format must retain ROSbag paths and version identity.
-    del t['input_format'];t.update(config.default_upload_paths(t))
+    del t['input_format'];t.pop('output_profile');t.pop('training_fps');t.pop('materialize_training');t.update(config.default_upload_paths(t))
     before={k:v for k,v in t.items() if k not in ('name','enabled','auto_upload_paths','delete_lerobot','batch_group_size')}
     loaded=config.validate(settings)['tasks'][0]
     assert loaded['input_format']=='rosbag' and '/rosbag/' in loaded['raw_root']
-    after={k:v for k,v in loaded.items() if k not in ('name','enabled','auto_upload_paths','delete_lerobot','batch_group_size','input_format')}
+    after={k:v for k,v in loaded.items() if k not in ('name','enabled','auto_upload_paths','delete_lerobot','batch_group_size','input_format','output_profile','training_fps','materialize_training')}
     assert digest(before)==digest(after)
 
 # Reuse the local-only transfer simulator; no live server/data is used below.

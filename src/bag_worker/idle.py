@@ -140,6 +140,16 @@ def default_config():
 def inspect_bag(bag: Bag, config=None):
     config=default_config() if config is None else config
     arms = [read_arm(bag, t) for t in (config.left_topic, config.right_topic)]
+    report=inspect_streams(arms,bag.start,config)
+    bag.check_unchanged()
+    return report
+
+
+def inspect_streams(arms,origin_ns,config=None):
+    """Same baseline for read-only native receive-time arrays."""
+    config=default_config() if config is None else config
+    if len(arms)!=2 or any(len(a[0])<2 or np.any(np.diff(a[0])<=0) for a in arms):
+        raise ValueError('双臂实测时间必须严格递增且各至少两帧')
     periods = [int(np.median(np.diff(a[0]))) for a in arms]
     # Use the slower measured state stream as the native frame reference.
     ref = int(periods[1] > periods[0])
@@ -162,7 +172,7 @@ def inspect_bag(bag: Bag, config=None):
     cuts = detect_runs(times, positions, valid, config)
     from .idle_audit import audit_windows
     effectiveness = audit_windows(times, positions, valid, cuts, config)
-    ranges = [[str(Decimal(a-bag.start)/10**9), str(Decimal(b-bag.start)/10**9)] for a,b,_ in cuts]
+    ranges = [[str(Decimal(a-origin_ns)/10**9), str(Decimal(b-origin_ns)/10**9)] for a,b,_ in cuts]
     report = {
         'effectiveness_audit': effectiveness,
         'version': ALGORITHM_VERSION, 'algorithm': 'windowed_motion_causal_state', 'config': asdict(config), 'frame_basis': 'native_measured_arm_state',
@@ -179,7 +189,6 @@ def inspect_bag(bag: Bag, config=None):
         'runs': [{'start_ns': str(a), 'end_ns': str(b), 'stationary_frames': n} for a,b,n in cuts],
         'ranges_seconds': ranges, 'deleted_seconds': sum(b-a for a,b,_ in cuts)/1e9,
     }
-    bag.check_unchanged()
     return report
 
 

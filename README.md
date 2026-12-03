@@ -873,3 +873,12 @@ python scripts/check_rgb_source.py --dataset /path/to/dataset --output outputs/n
 本机浏览器打开 `http://127.0.0.1:8765`。可配置多任务、本机 A/B 输入、202 原包与完整 LeRobot 目录、28 normal/speedup 独立目录；支持 SSH 文件夹浏览、新建场景自动带 A/B、保存、开始、正常停止、断点续传与实时日志。采用 A+B 按设定条数封包（默认100），支持确认后立即上传，保留既有清洗阈值及 Sharpa 116/58、Wuji 108/54，不自动训练。
 
 默认创建空测试输入，不自动启动任务。新 GUI 配置和队列独立放在 `outputs/gui/`，不接管旧队列或迁移旧结果。目录、用户和端口都可编辑。安装与旧服务接管、路径层级、正常停止行为和验收边界见 [GUI 使用文档](docs/gui.md)。
+
+### 工作站GUI：原生输出可选
+
+`auto-convert-transfer-ui` 提供两种独立输出：旧版30Hz兼容流程，以及MCAP输入的
+`native_indexed_v2`原生流程。新任务默认原生，历史保存设置继续旧模式；新格式接入
+录制端与成品两套核验，不要求DAgger标注/接管规则。首次使用新版运行
+`./scripts/setup_native_runtime.sh`，旧转换环境不升级。202保存原始MCAP和原生LeRobot母本；右侧选择30/20/10Hz训练对齐，实际生成并保存
+对应频率的normal/speedup。训练目录按频率隔离，202母本不随档位改变。
+操作与边界见[GUI说明](docs/gui.md)和[MCAP/原生格式说明](docs/mcap-input.md)。

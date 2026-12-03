@@ -1,0 +1,14 @@
+{
+  "received": "2026-12-02",
+  "source": "user-provided developer verification bundles",
+  "bundles": {
+    "recorder-conformance": {
+      "archive": "recorder-conformance (1).zip",
+      "sha256": "c3b5ea50ad73db5ae30ccccf5df6dad893f9f55edad8ffe749f0dbb7c6bff4f0"
+    },
+    "lerobot-conformance": {
+      "archive": "lerobot-conformance.zip",
+      "sha256": "ba2ae890834efd13f0390b897469b029c2c2865500c16b95a9bfe46a817dcf06"
+    }
+  }
+}

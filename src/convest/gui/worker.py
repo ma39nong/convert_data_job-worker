@@ -216,6 +216,16 @@ def role(spec, name):
     stop=[False]
     def request(*_): stop[0]=True
     signal.signal(signal.SIGTERM,request);signal.signal(signal.SIGINT,request)
+    if spec['task'].get('output_profile')=='native_indexed_v2':
+        from .native_worker import tick
+        from . import raw_archive
+        with capture_context(spec['capture'],'processing') as q, raw_archive.context(spec) as archive:
+            while not stop[0]:
+                tick(spec,q,archive,lambda:stop[0])
+                for _ in range(spec['capture']['poll_seconds']*4):
+                    if stop[0]:break
+                    time.sleep(.25)
+        return
     capture=name.startswith('capture')
     cfg=spec['capture'] if capture else spec['training']
     context=capture_context if capture else training.context
@@ -251,7 +261,7 @@ def supervise(spec):
             # Initialize ownership and schema before independent roles race to open them.
             with capture_context(spec['capture']) as q:ledger.export(spec['capture'],q)
             with training.context(spec['training']):pass
-            roles=('capture-process','capture-upload','training-process','training-upload') if spec['capture']['routes'] else ('capture-upload',)
+            roles=('capture-process',) if spec['task'].get('output_profile')=='native_indexed_v2' else ('capture-process','capture-upload','training-process','training-upload') if spec['capture']['routes'] else ('capture-upload',)
             for name in roles:
                 with (root/(name+'.log')).open('a') as log:
                     children[name]=subprocess.Popen([sys.executable,'-u','-m','convest.gui.worker','--spec',str(root/'spec.json'),'--role',name],stdout=log,stderr=subprocess.STDOUT)

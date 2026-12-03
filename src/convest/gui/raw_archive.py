@@ -96,7 +96,10 @@ def release(spec,queue,capture,row,remote_verified=False):
     proof=json.loads(row['proof']);group=proof['group']
     intent=policy(spec['task'],group)
     if not intent['upload']:return
-    if intent['convert']:
+    if intent['convert'] and spec['task'].get('output_profile')=='native_indexed_v2':
+        from .native_worker import ready_for_release
+        if not ready_for_release(spec,proof):return
+    elif intent['convert']:
         saved=capture.db.execute('SELECT * FROM recordings WHERE route=? AND episode=?',
                                  (row['route'],row['episode'])).fetchone()
         if saved and saved['raw_deleted_ns']:
@@ -178,7 +181,10 @@ def scan(spec,queue,capture,now_ns=None,should_stop=lambda:False):
         from convest.mcap_input import require_format,is_mcap,lifecycle
         require_format(bag,spec['task'].get('input_format','rosbag'))
         if is_mcap(bag):lifecycle(bag)  # lifecycle only for archive-only categories, no payload decoding
-        ready=check_raw_ready(bag,report) if converts(spec['task'],group) else None
+        if converts(spec['task'],group) and spec['task'].get('output_profile')=='native_indexed_v2':
+            from convest.mcap_input import integrity
+            ready=integrity(bag,report)
+        else:ready=check_raw_ready(bag,report) if converts(spec['task'],group) else None
         if not converts(spec['task'],group) and (bag/'collection_state.json').exists():
             state=json.loads((bag/'collection_state.json').read_text())
             if state.get('state')!='finalized' or state.get('finalized') is not True:

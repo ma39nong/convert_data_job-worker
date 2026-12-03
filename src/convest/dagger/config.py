@@ -28,6 +28,7 @@ def defaults():
       lerobot_root=DATA+'/lerobot/sharpa/full-block-more/dagger-data-early',
       normal_root=TRAIN+'/normal/full-block-more/dagger/dagger-data-early',
       speedup_root=TRAIN+'/speedup/full-block-more/dagger/dagger-data-early',
+      training_fps=30,materialize_training=True,bc_root=TRAIN+'/BC/full-block-more/dagger/dagger-data-early',recap_root=TRAIN+'/RECAP/full-block-more/dagger/dagger-data-early',
       batch_size=20,purposes=['BC','RECAP'],image_mode='three',prompt_mode='stage',
       upload_raw=True,upload_202=True,upload_28=True,follow_trim_s=.3,pre_takeover_s=1.,
       poll_seconds=3,stable_seconds=5,enrich_missing=False,round=1,scenario_tag='ID',operator_id='',
@@ -41,12 +42,21 @@ def validate(value):
     # Old saved settings and immutable run specs keep their original contract.
     if isinstance(value,dict) and 'output_profile' not in value:
         value={**value,'output_profile':LEGACY}
+    if isinstance(value,dict):
+        value={**value}
+        value.setdefault('training_fps',30);value.setdefault('materialize_training',False)
+        for name in ('bc_root','recap_root'):value.setdefault(name,defaults()[name])
     if not isinstance(value,dict) or set(value)!=set(defaults()):raise ValueError('DAgger 设置格式无效')
     cfg=deepcopy(value)
+    if type(cfg['training_fps']) is not int or cfg['training_fps'] not in (10,20,30):raise ValueError('训练采样率须为10、20或30Hz')
+    if type(cfg['materialize_training']) is not bool:raise ValueError('训练落盘开关无效')
     if cfg['output_profile'] not in (NATIVE,LEGACY):raise ValueError('转换格式无效')
     if cfg['schema_version']!=1:raise ValueError('设置版本无效')
     for name in ('data_server','training_server'):cfg[name]=endpoint(cfg[name])
-    for name in ('local_output','raw_root','lerobot_root','normal_root','speedup_root'):cfg[name]=path(cfg[name])
+    for name in ('local_output','raw_root','lerobot_root','normal_root','speedup_root','bc_root','recap_root'):cfg[name]=path(cfg[name])
+    if cfg['materialize_training']:
+        roots=[Path(cfg[k]) for k in ('normal_root','bc_root','recap_root')]
+        if any(a.is_relative_to(b) or b.is_relative_to(a) for i,a in enumerate(roots) for b in roots[i+1:]):raise ValueError('normal、BC和RECAP目标目录不能重叠')
     cfg['source']=path(cfg['source']) if cfg['source'] else ''
     if cfg['source']:
         source=Path(cfg['source']).resolve();output=Path(cfg['local_output']).resolve()
@@ -54,7 +64,7 @@ def validate(value):
     if Path(cfg['raw_root']).is_relative_to(Path(cfg['lerobot_root'])) or Path(cfg['lerobot_root']).is_relative_to(Path(cfg['raw_root'])):
         raise ValueError('202 原包目录和 LeRobot 目录不能重叠')
     if type(cfg['batch_size']) is not int or not 1<=cfg['batch_size']<=1000000:raise ValueError('批次条数必须为正整数')
-    if not isinstance(cfg['purposes'],list) or not cfg['purposes'] or len(set(cfg['purposes']))!=len(cfg['purposes']) or set(cfg['purposes'])-{'BC','RECAP'}:
+    if not isinstance(cfg['purposes'],list) or (not cfg['purposes'] and not (cfg['output_profile']==NATIVE and cfg['materialize_training'])) or len(set(cfg['purposes']))!=len(cfg['purposes']) or set(cfg['purposes'])-{'BC','RECAP'}:
         raise ValueError('至少选择 BC 或 RECAP 一种用途')
     if cfg['image_mode'] not in ('three','four') or cfg['prompt_mode'] not in ('stage','goal','recorded'):
         raise ValueError('图像路数或 Prompt 模式无效')

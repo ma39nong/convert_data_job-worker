@@ -36,7 +36,7 @@ def test_native_engine_routes_to_native_builder_and_collection_not_legacy_merge(
     from convest.dagger import native_workflow,worker
     episode(tmp_path/'raw',interventions=1)
     cfg=config.defaults();cfg.update(source=str(tmp_path/'raw'),local_output=str(tmp_path/'output'),
-        stable_seconds=0,batch_size=1,upload_raw=False,upload_202=False,upload_28=False)
+        stable_seconds=0,batch_size=1,upload_raw=False,upload_202=False,upload_28=False,materialize_training=False)
     calls=[]
     def build(source,target,cfg,*,purposes,guard,progress,**kwargs):
         guard();calls.append(('build',purposes,cfg['output_profile']));Path(target).mkdir(parents=True)

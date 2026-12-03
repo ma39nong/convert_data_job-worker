@@ -15,6 +15,10 @@ from .common import digest,write_json
 
 def verify_package(root):
     root=Path(root)
+    if (root/'processing/lineage.json').is_file() and (root/'meta/info.json').is_file():
+        if json.loads((root/'meta/info.json').read_text()).get('output_profile')=='dagger_aligned_v1':
+            from .training import verify
+            return verify(root)
     if (root/'native_bundle.json').is_file() or (root/'native_collection.json').is_file():
         from .native_workflow import verify
         return verify(root)

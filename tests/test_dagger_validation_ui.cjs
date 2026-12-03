@@ -15,3 +15,25 @@ test('native records do not display historical custom business diagnostics',()=>
  assert.equal(context.visibleWarnings({warnings:['legacy evidence']})[0],'legacy evidence');
  assert.match(context.validationSummary({output_profile:'native_indexed_v2',recorder_conformance:'FAILED',publication_conformance:'FAILED'}),/不通过/);
 });
+
+test('layered mode exposes normal and purpose paths without speedup controls',()=>{
+ const html=fs.readFileSync('src/convest/dagger/static/index.html','utf8');
+ assert.doesNotMatch(html,/id="speedup_root"/);
+ for(const id of ['training_fps','materialize_training','bc_root','recap_root'])assert.ok(html.includes('id="'+id+'"'));
+ const nodes={};const get=id=>nodes[id]??=( {checked:id==='materialize_training',value:'',disabled:false,textContent:'',label:{hidden:false},closest(){return this.label;}} );
+ const ctx={$:get,text:(n,v)=>n.textContent=v,nativeMode:()=>true};vm.createContext(ctx);
+ vm.runInContext(src.slice(src.indexOf('function renderMode()'),src.indexOf('async function checkExportSetup()')),ctx);
+ ctx.renderMode();assert.match(get('pipeline-hint').textContent,/完整normal/);
+ assert.equal(get('bc_root').label.hidden,false);assert.equal(get('training_fps').disabled,false);
+ get('materialize_training').checked=false;ctx.renderMode();assert.equal(get('bc_root').label.hidden,true);
+ assert.match(get('training-hint').textContent,/原生训练包/);
+});
+
+test('format selector and replacement summary are absent; saved profile still controls compatibility',()=>{
+ const html=fs.readFileSync('src/convest/dagger/static/index.html','utf8');
+ assert.doesNotMatch(html,/id="output_profile"|id="profile-summary"|<label>转换格式/);
+ const ctx={cfg:{output_profile:'native_indexed_v2'}};vm.createContext(ctx);
+ vm.runInContext(src.slice(src.indexOf('function nativeMode()'),src.indexOf('function renderMode()')),ctx);
+ assert.equal(ctx.nativeMode(),true);ctx.cfg.output_profile='dagger_masked_30hz_v1';assert.equal(ctx.nativeMode(),false);
+ assert.doesNotMatch(src,/\$\('output_profile'\)/);
+});

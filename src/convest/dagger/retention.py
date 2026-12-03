@@ -82,7 +82,7 @@ def release_raw(engine,item):
     if item['group'] in ('A','B'):
         if item['state'] not in ('converted','completed','excluded'):return
         # Each enabled purpose must be committed or explicitly excluded.
-        for purpose in engine.cfg['purposes']:
+        for purpose in (('NATIVE',) if engine.cfg.get('output_profile')=='native_indexed_v2' else engine.cfg['purposes']):
             if purpose in item['outputs']:
                 path=Path(item['outputs'][purpose])
                 expected=Path(engine.cfg['local_output'])/'.episodes'/engine.root.name/item['id']/purpose
@@ -113,6 +113,8 @@ def release_batch(engine,batch):
     # A local-only run must remain inspectable. Both destinations are required.
     if not (cfg['upload_raw'] and cfg['upload_202'] and cfg['upload_28']):return
     if not batch['outputs']:return
+    if cfg.get('output_profile')=='native_indexed_v2' and cfg.get('materialize_training'):
+        return release_layered_batch(engine,batch)
     paths=[];checks=[];packages=[];local_checks=[]
     for relative,local in batch['outputs'].items():
         path=Path(local);expected=Path(cfg['local_output'])/'batches'/engine.root.name/relative
@@ -147,5 +149,51 @@ def release_batch(engine,batch):
         for path in packages:verify_package(path)
         for args in local_checks:verify_tree(*args)
     for key in batch['members']:verify_raw(engine,engine.state['items'][key])
+    for args in checks:engine.verify_backup(*args)
+    release_trees(engine,batch,paths,trees)
+
+
+def release_layered_batch(engine,batch):
+    """Release native and derived payloads only after their respective deliveries."""
+    import json
+    cfg=engine.cfg;checks=[];packages=[];paths=[]
+    def delivery(key,path,server,destination):
+        proof=batch.get('delivery_proofs',{}).get(key)
+        if not proof or key not in batch['deliveries']:raise ValueError('缺少交付凭据，保留本机数据')
+        identity=object_digest(['dagger-batch',batch['id'],key,proof['files']])
+        if proof['server']!=server or proof['destination']!=str(destination) or proof['identity']!=identity:raise ValueError('交付凭据与当前目标不一致')
+        if not batch.get('release'):verify_package(path);verify_tree(path,proof['files'])
+        checks.append((server,destination,proof['files'],identity));packages.append(path)
+    for relative,local in batch['outputs'].items():
+        path=Path(local)
+        if path!=Path(cfg['local_output'])/'batches'/engine.root.name/relative or '..' in Path(relative).parts:raise ValueError('原生批次路径不属于当前任务')
+        delivery('202:'+relative,path,cfg['data_server'],Path(cfg['lerobot_root'])/relative)
+        collection=json.loads((path/'native_collection.json').read_text())
+        for member in collection['members']:
+            base=(path/member['path']).resolve()
+            if not base.is_relative_to(path.resolve()):raise ValueError('原生成员路径越界')
+            paths.extend(base/'dataset'/name for name in ('data','videos','streams'))
+        group=Path(relative).parts[-2]
+        for variant in ['normal',*cfg['purposes']]:
+            key=str(Path(variant)/group/batch['id']);local=batch.get('training_outputs',{}).get(key)
+            expected=Path(cfg['local_output'])/'training'/engine.root.name/group/batch['id']/variant
+            if not local or Path(local)!=expected:raise ValueError('缺少对应训练成品或路径不符')
+            root=cfg[{'normal':'normal_root','BC':'bc_root','RECAP':'recap_root'}[variant]]
+            delivery('28:'+key,expected,cfg['training_server'],Path(root)/group/batch['id'])
+            # Empty selected-purpose packages contain metadata only.
+            paths.extend(expected/name for name in ('data','videos') if (expected/name).exists() or batch.get('release') and any(t['path']==str(expected/name) for t in batch['release']['trees']))
+    for key in batch['members']:
+        item=engine.state['items'][key]
+        if item.get('release',{}).get('status')!='released':raise ValueError('等待原包安全释放完成')
+        for purpose,local in item['outputs'].items():
+            path=Path(local)
+            if purpose!='NATIVE' or path!=Path(cfg['local_output'])/'.episodes'/engine.root.name/item['id']/'NATIVE':raise ValueError('单条原生包路径不符')
+            if not batch.get('release'):
+                verify_package(path);files=item.get('output_files',{}).get('NATIVE')
+                if not files:raise ValueError('缺少原生落盘凭据')
+                verify_tree(path,files)
+            paths.extend(path/'dataset'/name for name in ('data','videos','streams'))
+        verify_raw(engine,item)
+    trees=None if batch.get('release') else plan(paths)
     for args in checks:engine.verify_backup(*args)
     release_trees(engine,batch,paths,trees)

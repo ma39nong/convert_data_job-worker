@@ -119,10 +119,10 @@ class Engine:
             item['stages']=[dict(timestamp_ns=t,stage=c.get('stage'),prompt=c.get('prompt')) for t,c in contexts]
             if profile==NATIVE:
                 from .native_workflow import build,verify
-                purposes=[p for p in self.cfg['purposes'] if not (p=='RECAP' and info.get('task_result')=='unknown')]
+                purposes=[p for p in self.cfg['purposes'] if self.cfg.get('materialize_training') or not (p=='RECAP' and info.get('task_result')=='unknown')]
                 if 'RECAP' in self.cfg['purposes'] and 'RECAP' not in purposes:
                     item['excluded']['RECAP']='任务结果未知，RECAP不收录；原包和BC保留'
-                if not purposes:
+                if not purposes and not self.cfg.get('materialize_training'):
                     item['state']='excluded';self.save();return
                 target=Path(self.cfg['local_output'])/'.episodes'/self.root.name/item['id']/'NATIVE'
                 item['state']='converting';self.save()
@@ -130,6 +130,7 @@ class Engine:
                       progress=lambda phase:self.progress(phase=phase,episode=item['episode']))
                 proof=verify(target);self.guard(item)
                 item['outputs']={'NATIVE':str(target)}
+                item.setdefault('output_files',{})['NATIVE']=manifest(target)
                 report['warnings']=[w for w in report['warnings'] if w!=compliance.get('reason')]
                 report['format_certification']={'status':'PASSED','scope':'recorder_S1','report':str(target/'audit/recorder/report.json'),'approval':'NOT_ASSERTED'}
                 report['publication_conformance']={'status':'PASSED_COMPATIBILITY_VARIANT','report':str(target/'audit/compat-final.json'),'counts':proof.get('counts',{})}
@@ -209,16 +210,43 @@ class Engine:
                         merge(packages,output,batch_id=batch['id'],purpose=purpose,group=group,image_mode=self.cfg['image_mode'])
                         batch['outputs'][str(relative)]=str(output);self.save()
                 batch['state']='uploading';self.save()
+            layered=self.cfg['output_profile']==NATIVE and self.cfg.get('materialize_training',False)
+            if layered:
+                from .training_delivery import materialize
+                for relative,local in batch['outputs'].items():
+                    group=Path(relative).parts[-2]
+                    target=Path(self.cfg['local_output'])/'training'/self.root.name/group/batch['id']
+                    self.progress(phase='training_alignment',batch=batch['id'],group=group)
+                    results=materialize(local,target,self.cfg,self.root/(batch['id']+'-'+group+'-training.log'))
+                    for variant,result in results.items():
+                        key=str(Path(variant)/group/batch['id'])
+                        batch.setdefault('training_outputs',{})[key]=str(target/variant)
+                        batch.setdefault('training_validation',{})[key]=result
+                    self.save()
             for relative,local in batch['outputs'].items():
                 for role,enabled,target,base in [
                   ('202',self.cfg['upload_202'],self.cfg['data_server'],self.cfg['lerobot_root']),
                   ('28',self.cfg['upload_28'],self.cfg['training_server'],self.cfg['normal_root'])]:
                     key=role+':'+relative
+                    if layered and role=='28':continue
                     if not enabled or key in batch['deliveries']:continue
                     self.progress(phase='dataset_upload',server=role,batch=batch['id'],dataset=relative)
                     source_path=Path(local);verify_package(source_path);files=manifest(source_path)
                     receipt=self.transfer(target,source_path,Path(base)/relative,files,object_digest(['dagger-batch',batch['id'],key,files]))
                     batch.setdefault('delivery_proofs',{})[key]=dict(server=deepcopy(target),destination=str(Path(base)/relative),files=files,identity=object_digest(['dagger-batch',batch['id'],key,files]))
+                    batch['deliveries'][key]=receipt;self.save()
+            if layered and self.cfg['upload_28']:
+                for relative,local in batch['training_outputs'].items():
+                    variant,group,identifier=Path(relative).parts
+                    base=self.cfg[{'normal':'normal_root','BC':'bc_root','RECAP':'recap_root'}[variant]]
+                    key='28:'+relative
+                    if key in batch['deliveries']:continue
+                    source_path=Path(local);verify_package(source_path);files=manifest(source_path)
+                    target=Path(base)/group/identifier
+                    identity=object_digest(['dagger-batch',batch['id'],key,files])
+                    self.progress(phase='dataset_upload',server='28',batch=batch['id'],dataset=relative)
+                    receipt=self.transfer(self.cfg['training_server'],source_path,target,files,identity)
+                    batch.setdefault('delivery_proofs',{})[key]=dict(server=deepcopy(self.cfg['training_server']),destination=str(target),files=files,identity=identity)
                     batch['deliveries'][key]=receipt;self.save()
             batch.update(state='completed',error=None)
             for key in batch['members']:self.state['items'][key]['state']='completed'

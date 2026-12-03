@@ -878,3 +878,12 @@ python scripts/check_rgb_source.py --dataset /path/to/dataset --output outputs/n
 ## Franka–Sharpa DAgger 工作台
 
 DAgger 原包归档、粗阶段标注、BC/RECAP 转换和 normal 自动上传使用独立界面，参见 [DAgger 使用说明](docs/dagger-ui.md)。默认入口 `http://127.0.0.1:8770/dagger`；三路/四路、20条封批阈值及目标路径均可在界面选择。
+
+
+### DAgger 数据分层
+
+DAgger GUI不提供转换格式选择，新任务采用新规范原生 LeRobot。202保存原始MCAP和原生LeRobot母本，保留原生频率及完整视频；原生母本逐条经过录制端核验和明确标识的成品兼容修复版核验。
+
+训练端先按所选10/20/30Hz生成完整normal，再从normal分别提取并保存BC、RECAP片段。各成品保留部位动作掩码、边界及来源映射，RECAP另保存任务结果和剩余有效步数；advantage由训练端计算。两用途均不选则仅保存normal，不生成speedup。normal/BC/RECAP分别使用配置的28目标根目录，其后接类别/批次，不自动添加Hz目录。
+
+历史任务的旧30Hz或原生直传配置仍按原合同读取，移除界面控件不会改写历史队列或交付凭据。详见[DAgger操作说明](docs/dagger-ui.md)。

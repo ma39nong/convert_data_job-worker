@@ -131,14 +131,14 @@ class NativeLoader:
         mask = labels['group_mask'][ids].copy()
         weights = labels['group_weight'][ids].copy()
         mask &= (timeline - stamps[ids] <= 50_000_000)[:, None]
-        actions, states, state_valid = [], [], []
+        actions, states, state_valid, action_valid = [], [], [], []
         limits = self.protocol['load_sampling']['numeric_limits']
         for g, group in enumerate(GROUPS):
             action, va = align(streams[output_topic(group)], timeline,
                                limits['action']['max_age_ns'] / 1e9)
             state, vs = align(streams[output_topic(group).replace('/action/command', '/state/joints')],
                               timeline, limits['observation.state']['max_age_ns'] / 1e9)
-            actions.append(action); states.append(state); state_valid.append(vs)
+            actions.append(action); states.append(state); state_valid.append(vs); action_valid.append(va)
             mask[:, g] &= va
         # The existing model observes all body parts at once.
         mask[~np.all(state_valid, axis=0), :] = False
@@ -172,6 +172,7 @@ class NativeLoader:
                    'dagger.action_weight': np.repeat(weights * mask, PART_SIZES, axis=1),
                    'dagger.max_horizon': bounds, 'dagger.excluded': ~mask.any(axis=1),
                    'dagger.images_available': images_available,
+                   'dagger.normal_available': images_available & np.all(state_valid,axis=0) & np.all(action_valid,axis=0),
                    'task_index': np.asarray(coarse['task_index'], np.int64),
                    'coarse_stage_index': coarse['coarse_stage_index']}
         if purpose == 'recap':

@@ -23,7 +23,7 @@ def candidates(root):
     for group,parent in groups.items():
         if not parent.is_dir():continue
         for source in sorted(parent.iterdir()):
-            if source.is_dir() and not source.is_symlink() and (source/'episode.json').is_file() and any(source.glob('*.mcap')):
+            if not source.name.startswith('.') and source.is_dir() and not source.is_symlink() and (source/'episode.json').is_file() and any(source.glob('*.mcap')):
                 yield group,source
 
 

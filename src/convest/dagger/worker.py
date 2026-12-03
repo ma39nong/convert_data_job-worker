@@ -11,11 +11,11 @@ from zoneinfo import ZoneInfo
 from convest.config import digest as object_digest
 from convest.capture.transfer import manifest
 from convest.ingest.inputs import require_same
-from convest.gui.transport import transfer
+from convest.gui.transport import transfer,verify_backup
 from convest.gui.mcap_assets import deliver as deliver_assets
 from convest.mcap_input import integrity
 from .common import digest,write_json
-from . import source
+from . import source,retention
 from .conformance import integrity_evidence, recorder_evidence, OUTPUT_PROFILE
 from .batch import merge,verify_package
 from .export import write_package
@@ -31,7 +31,7 @@ class Engine:
     def __init__(self,root,cfg):
         self.root=Path(root);self.root.mkdir(parents=True,exist_ok=True);self.cfg={**cfg,'output_profile':cfg.get('output_profile',LEGACY)}
         self.state=read(self.root/'state.json',dict(schema_version=1,items={},batches=[]))
-        self.transfer=transfer;self.deliver_assets=deliver_assets
+        self.transfer=transfer;self.deliver_assets=deliver_assets;self.verify_backup=verify_backup
         for item in self.state['items'].values():
             if item['state'] in ('validating','converting'):item['state']='ready'
         self.save()
@@ -76,12 +76,11 @@ class Engine:
             files=manifest(path);self.guard(item)
             item['raw_state']='uploading';self.save()
             receipt=self.transfer(self.cfg['data_server'],path,destination,files,object_digest(['dagger-raw',item['id']]),progress,lambda:self.guard(item))
-            item['raw_receipt']=receipt;self.save()
+            item.update(raw_receipt=receipt,raw_files=files,raw_server=deepcopy(self.cfg['data_server']));self.save()
             entries=source.archive_units(path)
             spec=dict(task={'raw_root':self.cfg['raw_root']},data_server=self.cfg['data_server'],root=str(self.root))
-            # Same verified transport, with no deletion branch or ordinary cleanup.
             self.deliver_assets(spec,path,destination,entries)
-            item.update(raw_state='uploaded',raw_error=None,raw_destination=str(destination))
+            item.update(raw_state='uploaded',raw_error=None,raw_destination=str(destination),raw_assets=entries)
         except Exception as error:
             item.update(raw_state='retry',raw_error=str(error),raw_retry=time.time()+30)
         self.save()
@@ -148,7 +147,9 @@ class Engine:
                 if purpose=='RECAP' and info.get('task_result')=='unknown':
                     item['excluded'][purpose]='任务结果未知，RECAP 不收录；BC 仍可处理';continue
                 target=Path(self.cfg['local_output'])/'.episodes'/self.root.name/item['id']/purpose
-                if target.exists():verify_package(target);item['outputs'][purpose]=str(target);continue
+                if target.exists():
+                    verify_package(target);item['outputs'][purpose]=str(target)
+                    item.setdefault('output_files',{})[purpose]=manifest(target);self.save();continue
                 self.progress(phase='converting',episode=item['episode'],purpose=purpose,image_mode=self.cfg['image_mode'])
                 try:
                     write_package(source_path,target,card,purpose=purpose.lower(),cameras=cameras,
@@ -159,7 +160,8 @@ class Engine:
                     if any(word in str(error) for word in ('no eligible intervention','No eligible frames')):
                         item['excluded'][purpose]=str(error);continue
                     raise
-                self.guard(item);verify_package(target);item['outputs'][purpose]=str(target);self.save()
+                self.guard(item);verify_package(target);item['outputs'][purpose]=str(target)
+                item.setdefault('output_files',{})[purpose]=manifest(target);self.save()
             self.guard(item)
             if item['outputs']:
                 first=Path(next(iter(item['outputs'].values())))
@@ -216,24 +218,36 @@ class Engine:
                     self.progress(phase='dataset_upload',server=role,batch=batch['id'],dataset=relative)
                     source_path=Path(local);verify_package(source_path);files=manifest(source_path)
                     receipt=self.transfer(target,source_path,Path(base)/relative,files,object_digest(['dagger-batch',batch['id'],key,files]))
+                    batch.setdefault('delivery_proofs',{})[key]=dict(server=deepcopy(target),destination=str(Path(base)/relative),files=files,identity=object_digest(['dagger-batch',batch['id'],key,files]))
                     batch['deliveries'][key]=receipt;self.save()
             batch.update(state='completed',error=None)
             for key in batch['members']:self.state['items'][key]['state']='completed'
         except Exception as error:
             batch['error']=str(error);batch['retry_after']=time.time()+30
         self.save()
+    def release_raw(self,item):
+        try:retention.release_raw(self,item)
+        except Exception as error:
+            item['cleanup_error']=str(error);self.save()
+    def release_batch(self,batch):
+        try:retention.release_batch(self,batch)
+        except Exception as error:
+            batch['cleanup_error']=str(error);self.save()
     def tick(self):
         self.scan()
         for item in self.state['items'].values():
             if item['state'] in ('waiting_stable','waiting_review','waiting_close','superseded'):continue
             if item['raw_state'] not in ('uploaded','disabled'):self.archive(item)
             if item['state']=='ready':self.convert(item)
+            self.release_raw(item)
             if (self.root/'stop-request.json').exists():return
         for batch in self.state['batches']:
             if batch['state']!='completed' and batch.get('retry_after',0)<=time.time():self.finish_batch(batch)
         manual=(self.root/'flush-request.json').exists()
         self.seal(manual=manual)
         if manual:(self.root/'flush-request.json').unlink(missing_ok=True)
+        for batch in self.state['batches']:
+            self.release_batch(batch)
         self.progress(phase='watching')
 
 

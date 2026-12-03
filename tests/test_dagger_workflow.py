@@ -72,6 +72,9 @@ def test_all_grades_archive_ab_only_and_manual_seal(tmp_path):
     e=engine(tmp_path,cfg);calls=[];asset_calls=[]
     def transfer(server,source,dest,files,identity,progress=lambda **k:None,guard=lambda:None):
         guard();calls.append((str(source),str(dest)));return {'status':'committed'}
+    # This case exercises archival only; failed remote recheck retains originals.
+    def offline(*args):raise OSError('remote recheck unavailable')
+    e.verify_backup=offline
     e.transfer=transfer;e.deliver_assets=lambda *args:asset_calls.append(args);e.tick()
     assert len(calls)==4 and len(asset_calls)==4
     assert {Path(dest) for _,dest in calls}=={Path(cfg['raw_root'])/grade/'episode0' for grade in 'ABCD'}

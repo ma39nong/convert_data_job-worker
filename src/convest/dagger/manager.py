@@ -109,6 +109,9 @@ class Manager:
             return path
         root=self.current();item=read(root/'state.json',{}).get('items',{}).get(item_id) if root else None
         if not item or purpose not in ('BC','RECAP','NATIVE') or purpose not in item['outputs']:raise ValueError('成品不存在')
+        batch=next((b for b in read(root/'state.json',{}).get('batches',[]) if b['id']==item.get('batch_id')),None)
+        if batch and batch.get('release'):
+            raise ValueError('本机成品已交付并进入空间释放，请从服务器查看视频')
         path=Path(item['outputs'][purpose]).resolve(strict=True)
         if not path.is_relative_to(Path(self.settings['local_output']).resolve()):raise ValueError('成品目录无效')
         return path

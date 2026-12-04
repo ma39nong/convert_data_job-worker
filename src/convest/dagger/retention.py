@@ -10,6 +10,7 @@ from convest.gui.retention import check_tree
 from convest.ingest.inputs import snapshot, require_same
 from .batch import verify_package
 from .group_policies import policy,archive_converted
+from . import directory_layout as layout
 
 
 def flush(path):
@@ -64,7 +65,7 @@ def release_trees(engine,record,paths,trees=None):
 
 def verify_raw(engine,item):
     cfg=engine.cfg
-    destination=Path(cfg['raw_root'])/item['group']/item['episode']
+    destination=layout.raw_destination(engine,item)
     # Existing upload receipts keep their original destination; new archives do not add suffixes.
     legacy=destination.with_name(item['episode']+'_'+item['id'][:10])
     if item.get('raw_destination')==str(legacy):destination=legacy
@@ -73,7 +74,7 @@ def verify_raw(engine,item):
         or not item.get('raw_files') or 'raw_assets' not in item):
         raise ValueError('缺少当前原包及共享资产的完整备份凭据，保留本机数据')
     engine.verify_backup(cfg['data_server'],destination,item['raw_files'],object_digest(['dagger-raw',item['id']]))
-    spec=dict(task={'raw_root':cfg['raw_root']},data_server=cfg['data_server'],root=str(engine.root))
+    spec=layout.raw_spec(engine,item)
     engine.deliver_assets(spec,Path(item['source']),destination,item['raw_assets'],verify_only=True)
 
 
@@ -195,8 +196,7 @@ def release_layered_batch(engine,batch):
             key=str(Path(variant)/group/batch['id']);local=batch.get('training_outputs',{}).get(key)
             expected=Path(cfg['local_output'])/'training'/engine.root.name/group/batch['id']/('RECAP-v2/RECAP' if variant=='RECAP' and cfg.get('purpose_layout')=='reason-recap-v2' else variant)
             if not local or Path(local)!=expected:raise ValueError('缺少对应训练成品或路径不符')
-            root=cfg[{'normal':'normal_root','BC':'bc_root','RECAP':'recap_root'}[variant]]
-            delivery('28:'+key,expected,cfg['training_server'],Path(root)/group/batch['id'])
+            delivery('28:'+key,expected,cfg['training_server'],layout.training_destination(cfg,batch,variant,group))
             # Empty selected-purpose packages contain metadata only.
             paths.extend(expected/name for name in ('data','videos') if (expected/name).exists() or batch.get('release') and any(t['path']==str(expected/name) for t in batch['release']['trees']))
     for key in batch['members']:

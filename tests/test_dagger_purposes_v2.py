@@ -73,7 +73,7 @@ def test_recap_keeps_every_row_and_original_video_with_separate_masks(tmp_path):
 
 def test_reason_queue_counts_interventions_across_normals_and_manual_flush(tmp_path):
  from convest.dagger.bc_queue import enqueue,tick
- cfg=defaults();cfg.update(local_output=str(tmp_path/'output'),bc_batch_size=2,upload_raw=False,upload_202=False,upload_28=False)
+ cfg=defaults();cfg.update(directory_layout='legacy-v1',local_output=str(tmp_path/'output'),bc_batch_size=2,upload_raw=False,upload_202=False,upload_28=False)
  e=Engine(tmp_path/'run',cfg)
  for uid in ['one','two','three']:
   normal=tmp_path/uid/'normal';fixture(normal,uid);out=tmp_path/uid/'clips';derive_v2(normal,out,'BC')
@@ -114,7 +114,7 @@ def test_two_idle_holds_are_removed_before_and_after_policy_return():
 def test_bc_upload_failure_retries_same_sealed_reason_pack(tmp_path):
  from convest.dagger.bc_queue import enqueue,tick
  root=tmp_path/'normal';fixture(root);clips=tmp_path/'clips';derive_v2(root,clips,'BC')
- cfg=defaults();cfg.update(local_output=str(tmp_path/'out'),bc_batch_size=1,upload_28=True)
+ cfg=defaults();cfg.update(directory_layout='legacy-v1',local_output=str(tmp_path/'out'),bc_batch_size=1,upload_28=True)
  e=Engine(tmp_path/'run',cfg);enqueue(e,clips/'F01_early','A','batch');calls=[]
  def fail(*args):calls.append(str(args[2]));raise OSError('link down')
  e.transfer=fail;tick(e);q=e.state['bc_queue'];assert len(q['batches'])==1 and q['batches'][0]['state']=='uploading'
@@ -127,7 +127,7 @@ def test_bc_upload_failure_retries_same_sealed_reason_pack(tmp_path):
 
 def test_normal_delivery_survives_purpose_extraction_failure(tmp_path,monkeypatch):
  from convest.dagger import training_delivery,worker
- cfg=defaults();cfg.update(local_output=str(tmp_path/'out'),upload_raw=False,upload_202=True,upload_28=True)
+ cfg=defaults();cfg.update(directory_layout='legacy-v1',local_output=str(tmp_path/'out'),upload_raw=False,upload_202=True,upload_28=True)
  e=Engine(tmp_path/'run',cfg);archive=tmp_path/'native';archive.mkdir();(archive/'proof').write_text('mother')
  def materialize(source,target,cfg,log):
   (target/'normal').mkdir(parents=True,exist_ok=True);(target/'normal/proof').write_text('normal')
@@ -164,7 +164,7 @@ def test_bc_threshold_change_does_not_abandon_pending_queue():
 
 def test_bc_payload_release_requires_reverified_destination_and_keeps_metadata(tmp_path):
  from convest.dagger.bc_queue import enqueue,tick,release_for_batch
- cfg=defaults();cfg.update(local_output=str(tmp_path/'out'),bc_batch_size=1)
+ cfg=defaults();cfg.update(directory_layout='legacy-v1',local_output=str(tmp_path/'out'),bc_batch_size=1)
  e=Engine(tmp_path/'run',cfg);normal=tmp_path/'normal';fixture(normal)
  out=Path(cfg['local_output'])/'training'/e.root.name/'A'/'source-batch'/'BC-v2';derive_v2(normal,out,'BC')
  keys=enqueue(e,out/'F01_early','A','source-batch')
@@ -181,7 +181,7 @@ def test_bc_payload_release_requires_reverified_destination_and_keeps_metadata(t
 
 def test_reason_threshold_combines_ab_without_losing_source_grade(tmp_path):
  from convest.dagger.bc_queue import enqueue,tick
- cfg=defaults();cfg.update(local_output=str(tmp_path/'out'),bc_batch_size=2,upload_28=False)
+ cfg=defaults();cfg.update(directory_layout='legacy-v1',local_output=str(tmp_path/'out'),bc_batch_size=2,upload_28=False)
  e=Engine(tmp_path/'run',cfg)
  for grade,uid in [('A','one'),('B','two')]:
   normal=tmp_path/uid/'normal';fixture(normal,uid);out=tmp_path/uid/'clips';derive_v2(normal,out,'BC');enqueue(e,out/'F01_early',grade,uid)

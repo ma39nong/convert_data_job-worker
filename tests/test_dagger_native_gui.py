@@ -54,7 +54,7 @@ def test_native_engine_routes_to_native_builder_and_collection_not_legacy_merge(
     assert item['state']=='completed' and set(item['outputs'])=={'NATIVE'}
     assert item['validation']['publication_conformance']=='PASSED_COMPATIBILITY_VARIANT'
     assert item['validation']['dagger_business']=='NOT_APPLICABLE' and item['warnings']==[]
-    assert list(batch['outputs'])[0].startswith('native-indexed-v2/A/')
+    assert list(batch['outputs'])[0].startswith('20231115/A/20231115_0_0')
     assert batch['deliveries']=={} and calls[0][0]=='build' and calls[1]==('collect','A')
 
 

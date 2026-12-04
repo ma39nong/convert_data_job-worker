@@ -9,6 +9,7 @@ from convest.capture.transfer import manifest
 from .common import write_json,digest
 from .training import DatasetWriter,verify
 from .purposes_v2 import rows,videos,PROFILE
+from . import directory_layout as layout
 
 
 def enqueue(engine,shard,group,source_batch):
@@ -18,7 +19,14 @@ def enqueue(engine,shard,group,source_batch):
     for e in map(json.loads,(shard/'meta/episodes.jsonl').read_text().splitlines()):
         ei=e['episode_index'];p=json.loads((shard/f'processing/episode_{ei:06d}.json').read_text())
         key=reason+':'+p['correction_uid'];keys.append(key)
+        fields={}
+        if layout.dated(engine.cfg):
+            item=next((i for i in engine.state['items'].values() if i['uid']==p['source_episode_uid']),None)
+            if item is None:raise ValueError('BC缺少原始录制日期与编号，不能猜测包名')
+            layout.source_fields(item)
+            fields=dict(recording_date=item['recording_date'],episode_number=item['episode_number'],source_episode_uid=item['uid'])
         clip=queue['clips'].setdefault(key,dict(key=key,reason=reason,group=group,correction_uid=p['correction_uid'],state='pending',pieces=[],source_batches=[]))
+        clip.update(fields)
         piece=dict(path=str(shard),episode_index=ei,checksums_sha256=digest(shard/'checksums.sha256'))
         if piece not in clip['pieces']:
             if clip['state']!='pending':raise ValueError('已封包接管内容变化，不覆盖旧BC包')
@@ -45,7 +53,7 @@ def pack(clips,output):
             writer.reason_codes=sorted(set(getattr(writer,'reason_codes',[]))|set(json.loads((root/'meta/platform_protocol.json').read_text()).get('reason_codes',[])))
             if writer.fps!=info['fps']:raise ValueError('BC pack cannot mix rates')
             ei=piece['episode_index'];c=rows(root,ei,info);p=json.loads((root/f'processing/episode_{ei:06d}.json').read_text());c['task_index']=np.asarray([tasks.index(local[int(i)]) for i in c['task_index']],np.int64)
-            n=len(c['action']);writer.add(c,iter([(dict(),a) for a in p['image_audit']]),{**p,'quality_grade':clip['group'],'staging_parent':str(root),'staging_episode_index':ei},video_sources=videos(root,ei,info))
+            n=len(c['action']);writer.add(c,iter([(dict(),a) for a in p['image_audit']]),{**p,**{k:clip[k] for k in ('recording_date','episode_number') if k in clip},'quality_grade':clip['group'],'staging_parent':str(root),'staging_episode_index':ei},video_sources=videos(root,ei,info))
     if writer is None:raise ValueError('Empty BC pack')
     result=writer.finish(binding,reason_code=clips[0]['reason'],correction_count=len(clips),correction_uids=[c['correction_uid'] for c in clips],selection='independent reason pack')
     output.parent.mkdir(parents=True,exist_ok=True);stage.rename(output);return result
@@ -56,14 +64,18 @@ def tick(engine,force=False):
     if not q:return
     groups={}
     for clip in q['clips'].values():
-        if clip['state']=='pending':groups.setdefault(clip['reason'],[]).append(clip)
+        if clip['state']=='pending':groups.setdefault((clip.get('recording_date',''),clip['reason']),[]).append(clip)
     limit=engine.cfg['bc_batch_size']
-    for reason,clips in groups.items():
-        while len(clips)>=limit or force and clips:
+    newest=max((day for day,_ in groups),default='')
+    for (day,reason),clips in sorted(groups.items()):
+        if layout.dated(engine.cfg):clips.sort(key=lambda c:(c['episode_number'],c['key']))
+        while len(clips)>=limit or clips and (force or day<newest):
             selected=clips[:limit];clips=clips[len(selected):]
-            identifier='bc-'+identity([c['key'] for c in selected])[:20]
+            identifier=(layout.range_name(engine,selected,Path(engine.cfg['bc_root'])/day/reason)
+                        if layout.dated(engine.cfg) else 'bc-'+identity([c['key'] for c in selected])[:20])
             output=Path(engine.cfg['local_output'])/'bc-sealed'/engine.root.name/reason/identifier
             record=dict(id=identifier,reason=reason,groups=sorted({c['group'] for c in selected}),clips=[c['key'] for c in selected],path=str(output),state='sealing',deliveries={},error=None)
+            if layout.dated(engine.cfg):record['recording_date']=day
             q['batches'].append(record)
             for c in selected:c.update(state='sealed',batch_id=identifier)
             engine.save()
@@ -75,7 +87,7 @@ def tick(engine,force=False):
             if b['state']=='uploading':
                 path=Path(b['path']);verify(path)
                 if engine.cfg['upload_28']:
-                    target=Path(engine.cfg['bc_root'])/b['reason']/b['id'];files=manifest(path);token=identity(['dagger-bc',b['id'],files])
+                    target=layout.bc_destination(engine.cfg,b);files=manifest(path);token=identity(['dagger-bc',b['id'],files])
                     receipt=engine.transfer(engine.cfg['training_server'],path,target,files,token)
                     engine.verify_backup(engine.cfg['training_server'],target,files,token)
                     b.update(receipt=receipt,proof=dict(server=engine.cfg['training_server'],destination=str(target),files=files,identity=token))
@@ -94,7 +106,7 @@ def release_for_batch(engine,keys):
     for b in q.get('batches',[]):
         if not set(b['clips']).intersection(keys):continue
         path=Path(b['path']);expected=Path(engine.cfg['local_output'])/'bc-sealed'/engine.root.name/b['reason']/b['id']
-        proof=b.get('proof');destination=Path(engine.cfg['bc_root'])/b['reason']/b['id']
+        proof=b.get('proof');destination=layout.bc_destination(engine.cfg,b)
         if path!=expected or not proof or proof['destination']!=str(destination) or proof['server']!=engine.cfg['training_server']:raise ValueError('BC封包清理凭据不匹配')
         if proof['identity']!=identity(['dagger-bc',b['id'],proof['files']]):raise ValueError('BC封包清理身份不匹配')
         engine.verify_backup(proof['server'],destination,proof['files'],proof['identity'])

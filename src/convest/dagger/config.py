@@ -8,6 +8,7 @@ from convest.config import WORKSPACE,digest
 from convest.gui.config import path
 from convest.gui.transport import endpoint
 from .common import write_json,recipe,digest as file_digest
+from .directory_layout import DATED, LEGACY as LEGACY_DIRECTORIES
 
 ROOT=Path(os.environ.get('DAGGER_UI_ROOT',str(WORKSPACE/'outputs/dagger-ui'))).expanduser().absolute()
 DATA='/data/data-demo/real/tomato/data'
@@ -21,14 +22,14 @@ def defaults():
     # Only reuse statistics whose identity matches the reviewed in-hand119 model.
     candidates=(ROOT/'resources/inhand119/norm_stats.json',Path.home()/'tomato-openpi/assets/tomato_in_hand119_rgb_crop_v3_r1_delta_30hz/norm_stats.json')
     norm_stats=next((str(p) for p in candidates if p.is_file() and file_digest(p)=='8b06358841e0570ff842883ab8a49a0fd3c9be7b68b59820d93741cd8a06ccde'),'')
-    return dict(group_policies=None,schema_version=1,output_profile=NATIVE,source='',local_output=str(ROOT/'datasets'),
+    return dict(group_policies=None,schema_version=1,directory_layout=DATED,output_profile=NATIVE,source='',local_output=str(ROOT/'datasets'),
       data_server=dict(host='192.168.10.202',user='user',port=22),
       training_server=dict(host='28',user='mengxiang',port=28),
-      raw_root=DATA+'/mcap/sharpa/full-block-more/dagger-data-early',
-      lerobot_root=DATA+'/lerobot/sharpa/full-block-more/dagger-data-early',
-      normal_root=TRAIN+'/normal/full-block-more/dagger/dagger-data-early',
+      raw_root=DATA+'/mcap/sharpa/full-block-more/dagger',
+      lerobot_root=DATA+'/lerobot/sharpa/full-block-more/dagger',
+      normal_root=TRAIN+'/normal/full-block-more/dagger',
       speedup_root=TRAIN+'/speedup/full-block-more/dagger/dagger-data-early',
-      training_fps=30,materialize_training=True,bc_root=TRAIN+'/BC/full-block-more/dagger/dagger-data-early',recap_root=TRAIN+'/RECAP/full-block-more/dagger/dagger-data-early',
+      training_fps=30,materialize_training=True,bc_root=TRAIN+'/BC/full-block-more/dagger',recap_root=TRAIN+'/RECAP/full-block-more/dagger',
       purpose_layout='reason-recap-v2',bc_batch_size=20,batch_size=20,purposes=['BC','RECAP'],image_mode='three',prompt_mode='reason',prompt_templates=None,prompt_presets={},reason_stage_map=None,reason_presets={},
       upload_raw=True,upload_202=True,upload_28=True,follow_trim_s=.3,pre_takeover_s=1.,
       poll_seconds=3,stable_seconds=5,enrich_missing=False,round=1,scenario_tag='ID',operator_id='',
@@ -44,6 +45,7 @@ def validate(value):
         value={**value,'output_profile':LEGACY}
     if isinstance(value,dict):
         value={**value}
+        value.setdefault('directory_layout',LEGACY_DIRECTORIES)
         value.setdefault('group_policies',None)
         value.setdefault('prompt_templates',None)
         value.setdefault('prompt_presets',{})
@@ -54,6 +56,7 @@ def validate(value):
         for name in ('bc_root','recap_root'):value.setdefault(name,defaults()[name])
     if not isinstance(value,dict) or set(value)!=set(defaults()):raise ValueError('DAgger 设置格式无效')
     cfg=deepcopy(value)
+    if cfg['directory_layout'] not in (DATED,LEGACY_DIRECTORIES):raise ValueError('目录布局无效')
     from .group_policies import validate as validate_groups
     validate_groups(cfg['group_policies'])
     if cfg['purpose_layout'] not in ('legacy-v1','reason-recap-v2'):raise ValueError('Unknown purpose layout')
@@ -108,13 +111,23 @@ def validate(value):
 def for_gui(value):
     """New editable GUI choices; immutable historical specs still use validate."""
     cfg=validate(value)
+    if cfg['directory_layout']==LEGACY_DIRECTORIES:
+        cfg['directory_layout']=DATED
+        # Only replace the former built-in example roots, never custom targets.
+        current=defaults()
+        for name in ('raw_root','lerobot_root','normal_root','bc_root','recap_root'):
+            old_base=(DATA+('/mcap' if name=='raw_root' else '/lerobot')+'/sharpa/full-block-more'
+                      if name in ('raw_root','lerobot_root') else
+                      TRAIN+'/'+{'normal_root':'normal','bc_root':'BC','recap_root':'RECAP'}[name]+'/full-block-more/dagger')
+            if cfg[name] in (old_base+'/dagger-data-early',old_base+'/dagger-data-retry'):
+                cfg[name]=current[name]
     if cfg['prompt_mode'] in ('stage','recorded'):cfg['prompt_mode']='reason'
     return cfg
 
 
 def identity(cfg):
     # The batch size can change prospectively without reconverting old episodes.
-    settings={k:v for k,v in cfg.items() if k not in ('batch_size','bc_batch_size','poll_seconds','stable_seconds','prompt_presets','reason_presets') and not (k in ('group_policies','prompt_templates','reason_stage_map') and v is None)}
+    settings={k:v for k,v in cfg.items() if k not in ('batch_size','bc_batch_size','poll_seconds','stable_seconds','prompt_presets','reason_presets') and not (k in ('group_policies','prompt_templates','reason_stage_map') and v is None) and not (k=='directory_layout' and v==LEGACY_DIRECTORIES)}
     norm=Path(cfg['roi']['norm_stats']) if cfg['roi']['norm_stats'] else None
     return digest(dict(settings=settings,recipe=recipe(),norm_stats_sha256=file_digest(norm) if cfg['image_mode']=='four' and norm and norm.is_file() else None))[:20]
 

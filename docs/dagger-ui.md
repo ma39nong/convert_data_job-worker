@@ -18,13 +18,15 @@ DAgger 不提供 speedup，也不保留其界面入口；训练数据仅保留 n
 
 | 内容 | 目标根目录 | 根目录下结构 |
 |---|---|---|
-| 202 原始 MCAP | `/data/data-demo/real/tomato/data/mcap/sharpa/full-block-more/dagger-data-early` | `A或B或C或D/原录制名（如 episode209）/`；共享资产保留相对引用层级 |
-| 202 LeRobot | `/data/data-demo/real/tomato/data/lerobot/sharpa/full-block-more/dagger-data-early` | `BC或RECAP/three-view或four-view/A或B/批次/` |
-| 28 normal | `/mnt/data/train_platform/datasets/tomato_sharpa/normal/full-block-more/dagger/dagger-data-early` | 同上 |
+| 202 原始 MCAP | `/data/data-demo/real/tomato/data/mcap/sharpa/full-block-more/dagger` | `采集日期/A或B或C或D/原录制名/`；共享资产保留相对引用层级 |
+| 202 原生母本 | `/data/data-demo/real/tomato/data/lerobot/sharpa/full-block-more/dagger` | `采集日期/类别/日期_原始起号_原始止号/` |
+| 28 normal | `/mnt/data/train_platform/datasets/tomato_sharpa/normal/full-block-more/dagger` | `采集日期/类别/日期_原始起号_原始止号/` |
+| 28 BC | `/mnt/data/train_platform/datasets/tomato_sharpa/BC/full-block-more/dagger` | `采集日期/原因码/日期_原始起号_原始止号/`；每包完整LeRobot |
+| 28 RECAP | `/mnt/data/train_platform/datasets/tomato_sharpa/RECAP/full-block-more/dagger` | `采集日期/类别/日期_原始起号_原始止号/` |
 
 202 使用 `user@192.168.10.202:22`，28 默认使用 SSH 别名 `28`、用户 `mengxiang`、端口 `28`。界面支持分别浏览本地与远端目录；不存在的目标目录也可以直接填写。保留既有 SSH 密钥与主机校验设置，上传失败在记录中显示，不在网页索取密码。
 
-批次 ID 包含日期、处理配置/代码版本、序号和来源条数，避免不同配置输出撞名。一次封批可以产生 BC/A、BC/B、RECAP/A、RECAP/B 多个独立 LeRobot 数据集。结果未知的录制只可能导出有效 BC 纠偏，不进入 RECAP。C、D 始终只有原包归档。
+新GUI使用 `directory_layout=date-range-v1`：日期来自原包 `start_time_ns`，按上海时区取录制开始日期，不用处理日期，不猜缺失时间/来源编号。不同日期分批，A/B等类别按各自实际来源范围命名；每包录制数仍为所选转换类别合计，BC每包接管数独立。同日同原因可以包含A/B来源，BC不再套类别层。范围可缺号，来源UID、原始编号、接管编号、行/时间映射仍保留在来源凭据中。同范围再封包追加 `_02` 等，跨任务命名预留记录持久化在runs目录，断线及重启复用已封包路径；远端存在未知冲突时拒绝覆盖。日期变化且已有后一天的待封数据时，会封存前一天不足阈值的余包；最后一天不足阈值可提前封批。旧封存spec缺目录字段时仍为 `legacy-v1`，原目录/队列/凭据不改写；GUI编辑配置升级为新布局，只替换旧内置early/retry路径，自定义路径保留，保存设置后启动新任务，不自动处理或迁移历史数据。
 
 ## 粗阶段标注
 
@@ -212,7 +214,7 @@ PyAV 14 上使用了不同色彩矩阵；独立核验使用隔离的 PyAV 17，�
 
 每条成品是native_bundle.json + dataset/ + audit/ + load_plan.json封装。
 批次按A/B收集独立已核验成品，使用native_collection.json，路径为
-native-indexed-v2/A或B/批次/episodes/序号，不套用旧30Hz合并器；BC/RECAP
+新布局为采集日期/A或B/日期_原始起号_原始止号/episodes/序号（旧任务仍为native-indexed-v2/A或B/批次/episodes/序号），不套用旧30Hz合并器；BC/RECAP
 共用原生数据，保留各自的加载视图。发送到202/28也使用该独立目录，重试复用
 已核验成品，不重新转换。不会自动启动训练；旧训练读取器不会自动理解此格式。
 
@@ -242,7 +244,7 @@ DAgger 分层训练输出（本机生成后交付）：
 - normal保存清洗、对齐后完整有效过程，包含两种用途的动作掩码、权重与边界。静止切口、相机断档及阶段/接管边界不拼接。
 - 从已落盘normal提取BC/RECAP。只有至少一个身体部位参与对应监督的行才进入用途成品；无监督间隙从数值及视频中一起裁掉，独立片段重新编号和计时，保留normal片段/行及原始纳秒时间映射。
 - BC保留部位掩码，RECAP的剩余有效步数按原录制跨片段重算；动作窗口在新片段末尾截断。无对应有效片段时记录明确的0段成品，不捏造样本。
-- 28分别使用可编辑normal/BC/RECAP根目录，其后仅接类别/批次，不自动增加Hz层级，不生成speedup。切换频率时由用户选择目标目录，来源或频率不同的已有成品不覆盖。
+- 28分别使用可编辑normal/BC/RECAP根目录，其后按新布局接采集日期/类别/来源范围包名，BC接采集日期/原因码/来源范围包名，不自动增加Hz层级，不生成speedup。切换频率时由用户选择目标目录，来源或频率不同的已有成品不覆盖。
 - 旧settings/spec缺少materialize_training时保持原生直传历史合同；保存启用新的分层开关后使用新链路。母本核验与训练派生验收分别记录，派生成品不宣称为原生格式认证。
 - 原包、原生成品和训练成品按各自持久化凭据校验；关闭任一上传目标的本机测试保留所有成品。两目的地全部交付并回读核对后才释放本机大载荷。
 

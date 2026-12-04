@@ -56,6 +56,7 @@ def test_native_D_converts_seals_and_delivers_normal_recap(tmp_path,monkeypatch)
  assert item['raw_state']=='disabled'
  assert len(sent)==3 and sent[0][0]=='192.168.10.202'
  assert '/D/' in sent[0][1] and all('/D/' in p for _,p in sent)
+ assert all('/20231115/D/20231115_0_0' in p for _,p in sent)
  assert any('/normal/' in p for _,p in sent) and any('/RECAP/' in p for _,p in sent)
  assert Path(item['source']).exists()
 

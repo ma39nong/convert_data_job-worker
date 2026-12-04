@@ -15,7 +15,7 @@ from convest.dagger.source import archive_units
 
 
 def config(tmp_path,source):
-    cfg=defaults();cfg.update(output_profile='dagger_masked_30hz_v1',prompt_mode='stage',source=str(source),local_output=str(tmp_path/'output'),batch_size=2,stable_seconds=0,upload_raw=False,upload_202=False,upload_28=False)
+    cfg=defaults();cfg.update(directory_layout='legacy-v1',output_profile='dagger_masked_30hz_v1',prompt_mode='stage',source=str(source),local_output=str(tmp_path/'output'),batch_size=2,stable_seconds=0,upload_raw=False,upload_202=False,upload_28=False)
     return validate(cfg)
 
 

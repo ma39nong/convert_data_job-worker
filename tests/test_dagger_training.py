@@ -67,7 +67,7 @@ def test_config_migrates_old_runs_and_isolates_new_rate(tmp_path):
 @pytest.mark.parametrize('purposes',[[],['BC'],['BC','RECAP']])
 def test_native_archive_goes_only_to_202_and_derivatives_only_to_28(tmp_path,monkeypatch,purposes):
  from convest.dagger import worker,training_delivery
- cfg=config.defaults();cfg['purpose_layout']='legacy-v1';cfg.update(local_output=str(tmp_path/'out'),upload_raw=False,purposes=purposes)
+ cfg=config.defaults();cfg['directory_layout']='legacy-v1';cfg['purpose_layout']='legacy-v1';cfg.update(local_output=str(tmp_path/'out'),upload_raw=False,purposes=purposes)
  e=Engine(tmp_path/'run',cfg);archive=tmp_path/'native';archive.mkdir();(archive/'proof').write_text('original')
  calls=[]
  def materialize(source,target,cfg,log):
@@ -93,7 +93,7 @@ def test_native_archive_goes_only_to_202_and_derivatives_only_to_28(tmp_path,mon
 
 def test_delivery_failure_keeps_completed_receipts_and_local_packages(tmp_path,monkeypatch):
  from convest.dagger import worker,training_delivery
- cfg=config.defaults();cfg['purpose_layout']='legacy-v1';cfg.update(local_output=str(tmp_path/'out'),upload_raw=False)
+ cfg=config.defaults();cfg['directory_layout']='legacy-v1';cfg['purpose_layout']='legacy-v1';cfg.update(local_output=str(tmp_path/'out'),upload_raw=False)
  e=Engine(tmp_path/'run',cfg);a=tmp_path/'native';a.mkdir();(a/'proof').write_text('original')
  def make(source,target,cfg,log):
   for v in ['normal','BC','RECAP']:
@@ -114,18 +114,21 @@ def test_delivery_failure_keeps_completed_receipts_and_local_packages(tmp_path,m
  assert calls.count('native')==calls.count('normal')==1 and calls.count('BC')==2
 
 
-def test_layered_cleanup_checks_all_four_destinations_before_any_delete(tmp_path,monkeypatch):
+@pytest.mark.parametrize('directory_layout',['legacy-v1','date-range-v1'])
+def test_layered_cleanup_checks_all_four_destinations_before_any_delete(tmp_path,monkeypatch,directory_layout):
  from convest.dagger import retention
  from convest.capture.transfer import manifest
  from convest.config import digest
  from convest.dagger.common import write_json
- cfg=config.defaults();cfg['purpose_layout']='legacy-v1';cfg.update(local_output=str(tmp_path/'local'))
+ cfg=config.defaults();cfg['directory_layout']=directory_layout;cfg['purpose_layout']='legacy-v1';cfg.update(local_output=str(tmp_path/'local'))
  e=Engine(tmp_path/'run',cfg);b=dict(id='batch',state='completed',members=['one'],outputs={},training_outputs={},deliveries={},delivery_proofs={})
+ if directory_layout=='date-range-v1':b.update(recording_date='20261204',package_names={'A':'20261204_184_203'})
  def package(p,kind):
   for d in ('data','videos','streams') if kind=='native' else ('data','videos'):
    (p/d).mkdir(parents=True);(p/d/'payload').write_text(d)
   (p/'meta').mkdir();(p/'meta/retained.json').write_text('{}')
- rel='native-indexed-v2/A/batch';archive=Path(cfg['local_output'])/'batches'/e.root.name/rel
+ rel='20261204/A/20261204_184_203' if directory_layout=='date-range-v1' else 'native-indexed-v2/A/batch'
+ archive=Path(cfg['local_output'])/'batches'/e.root.name/rel
  member=archive/'episodes/000000';package(member/'dataset','native');write_json(archive/'native_collection.json',{'members':[{'path':'episodes/000000'}]});b['outputs'][rel]=str(archive)
  roots=[archive]
  def proof(key,path,server,destination):
@@ -133,7 +136,8 @@ def test_layered_cleanup_checks_all_four_destinations_before_any_delete(tmp_path
  proof('202:'+rel,archive,cfg['data_server'],Path(cfg['lerobot_root'])/rel)
  for v,key in [('normal','normal_root'),('BC','bc_root'),('RECAP','recap_root')]:
   p=Path(cfg['local_output'])/'training'/e.root.name/'A/batch'/v;package(p,'training');roots.append(p)
-  rel=v+'/A/batch';b['training_outputs'][rel]=str(p);proof('28:'+rel,p,cfg['training_server'],Path(cfg[key])/'A/batch')
+  from convest.dagger.directory_layout import training_destination
+  rel=v+'/A/batch';b['training_outputs'][rel]=str(p);proof('28:'+rel,p,cfg['training_server'],training_destination(cfg,b,v,'A'))
  single=Path(cfg['local_output'])/'.episodes'/e.root.name/'one/NATIVE';package(single/'dataset','native')
  e.state['items']['one']=dict(id='one',release={'status':'released'},outputs={'NATIVE':str(single)},output_files={'NATIVE':manifest(single)})
  monkeypatch.setattr(retention,'verify_package',lambda p:None);monkeypatch.setattr(retention,'verify_raw',lambda *a:None)

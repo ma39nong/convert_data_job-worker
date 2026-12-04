@@ -22,6 +22,7 @@ from .export import write_package
 from .config import NATIVE,LEGACY
 from .group_policies import policy,converting,archive_converted
 from .validation import inspect,control_records
+from . import directory_layout as layout
 
 
 def read(file,default):
@@ -75,6 +76,10 @@ class Engine:
                     old['state']='waiting_close';continue
                 if group not in ('A','B','C','D') or quality.get('grade')!=group:
                     old['state']='waiting_review';continue
+                if layout.dated(self.cfg):
+                    try:old.update(layout.recording(info,path.name))
+                    except ValueError as error:
+                        old.update(state='needs_fix',error=str(error));continue
                 old['state']='ready'
             except Exception as error:
                 self.progress(phase='scan_error',source=str(path),error=str(error))
@@ -85,15 +90,15 @@ class Engine:
             item['raw_state']='disabled';return
         if item['raw_state']=='uploaded' or item.get('raw_retry',0)>time.time():return
         path=Path(item['source'])
-        destination=Path(self.cfg['raw_root'])/item['group']/item['episode']
         def progress(**kw):self.progress(phase='raw_upload',episode=item['episode'],group=item['group'],**{k:v for k,v in kw.items() if k!='phase'})
         try:
+            destination=layout.raw_destination(self,item)
             files=manifest(path);self.guard(item)
             item['raw_state']='uploading';self.save()
             receipt=self.transfer(self.cfg['data_server'],path,destination,files,object_digest(['dagger-raw',item['id']]),progress,lambda:self.guard(item))
             item.update(raw_receipt=receipt,raw_files=files,raw_server=deepcopy(self.cfg['data_server']));self.save()
             entries=source.archive_units(path)
-            spec=dict(task={'raw_root':self.cfg['raw_root']},data_server=self.cfg['data_server'],root=str(self.root))
+            spec=layout.raw_spec(self,item)
             self.deliver_assets(spec,path,destination,entries)
             item.update(raw_state='uploaded',raw_error=None,raw_destination=str(destination),raw_assets=entries)
         except Exception as error:
@@ -192,6 +197,24 @@ class Engine:
     def seal(self,manual=False):
         pending=[item for item in self.state['items'].values() if item['state']=='converted' and not item.get('batch_id')]
         pending.sort(key=lambda i:(i['first_seen'],i['id']))
+        if layout.dated(self.cfg):
+            buckets={}
+            for item in pending:
+                layout.source_fields(item)
+                buckets.setdefault(item['recording_date'],[]).append(item)
+            newest=max(buckets,default='')
+            for day,items in sorted(buckets.items()):
+                items.sort(key=lambda i:(i['episode_number'],i['id']))
+                while len(items)>=self.cfg['batch_size'] or items and (manual or day<newest):
+                    selected=items[:self.cfg['batch_size']];items=items[len(selected):]
+                    identifier=layout.range_name(self,selected,'mother:'+self.cfg['lerobot_root'])
+                    batch=dict(id=identifier,recording_date=day,state='sealing',members=[i['id'] for i in selected],outputs={},deliveries={},error=None)
+                    batch['package_names']={g:layout.range_name(self,[i for i in selected if i['group']==g],Path(self.cfg['lerobot_root'])/day/g)
+                                            for g in sorted({i['group'] for i in selected})}
+                    self.state['batches'].append(batch)
+                    for item in selected:item['batch_id']=identifier
+                    self.save();self.finish_batch(batch)
+            return
         while len(pending)>=self.cfg['batch_size'] or manual and pending:
             selected=pending[:self.cfg['batch_size']];pending=pending[len(selected):]
             number=len(self.state['batches'])+1
@@ -216,7 +239,8 @@ class Engine:
                         packages=[self.state['items'][key]['outputs']['NATIVE'] for key in batch['members']
                                   if self.state['items'][key]['group']==group and 'NATIVE' in self.state['items'][key]['outputs']]
                         if not packages:continue
-                        relative=Path('native-indexed-v2')/group/batch['id']
+                        relative=((Path(batch['recording_date'])/group/batch['package_names'][group]) if layout.dated(self.cfg)
+                                  else Path('native-indexed-v2')/group/batch['id'])
                         output=Path(self.cfg['local_output'])/'batches'/self.root.name/relative
                         self.progress(phase='sealing',batch=batch['id'],group=group)
                         collect(packages,output,batch_id=batch['id'],group=group)
@@ -227,6 +251,7 @@ class Engine:
                                   if self.state['items'][key]['group']==group and purpose in self.state['items'][key]['outputs']]
                         if not packages:continue
                         relative=Path(purpose)/(self.cfg['image_mode']+'-view')/group/batch['id']
+                        if layout.dated(self.cfg):relative=Path(batch['recording_date'])/purpose/(self.cfg['image_mode']+'-view')/group/batch['package_names'][group]
                         output=Path(self.cfg['local_output'])/'batches'/self.root.name/relative
                         self.progress(phase='sealing',batch=batch['id'],purpose=purpose,group=group)
                         merge(packages,output,batch_id=batch['id'],purpose=purpose,group=group,image_mode=self.cfg['image_mode'])
@@ -250,7 +275,7 @@ class Engine:
                         if receipt is not None:batch.setdefault('training_prompts',{})[key]=receipt
                         self.save()
                         if archive_converted(self.cfg):self.deliver_package(batch,'202:'+relative,self.cfg['data_server'],local,Path(self.cfg['lerobot_root'])/relative)
-                        if self.cfg['upload_28']:self.deliver_package(batch,'28:'+key,self.cfg['training_server'],target/'normal',Path(self.cfg['normal_root'])/group/batch['id'])
+                        if self.cfg['upload_28']:self.deliver_package(batch,'28:'+key,self.cfg['training_server'],target/'normal',layout.training_destination(self.cfg,batch,'normal',group))
                     results=materialize(local,target,self.cfg,self.root/(batch['id']+'-'+group+'-training.log'))
                     for variant,result in results.items():
                         if variant=='_bc_ignored':batch['bc_ignored_reason_rows']=result;self.save();continue
@@ -281,11 +306,10 @@ class Engine:
             if layered and self.cfg['upload_28']:
                 for relative,local in batch['training_outputs'].items():
                     variant,group,identifier=Path(relative).parts
-                    base=self.cfg[{'normal':'normal_root','BC':'bc_root','RECAP':'recap_root'}[variant]]
                     key='28:'+relative
                     if key in batch['deliveries']:continue
                     source_path=Path(local);verify_package(source_path);files=manifest(source_path)
-                    target=Path(base)/group/identifier
+                    target=layout.training_destination(self.cfg,batch,variant,group)
                     identity=object_digest(['dagger-batch',batch['id'],key,files])
                     self.progress(phase='dataset_upload',server='28',batch=batch['id'],dataset=relative)
                     receipt=self.transfer(self.cfg['training_server'],source_path,target,files,identity)

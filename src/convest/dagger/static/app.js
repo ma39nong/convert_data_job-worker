@@ -45,6 +45,39 @@ document.querySelectorAll('[data-check-server]').forEach(b=>{
  }));b.onclick=()=>checkServer(key);
 });
 const defaultPrompts={goal:'Harvest all tomatoes into the left basket and return stem to right plate',pickup:'Right hand grasps and lifts the truss to the center',harvest:'Left hand picks tomatoes into left basket while right hand holds truss',adjust:'Right hand adjusts tomato truss position and orientation at the center',return:'Right hand returns the held object to the right plate'};
+function renderPromptPresets(preferred=$('prompt-preset').value){
+ const select=$('prompt-preset'),effective=cfg.prompt_templates||defaultPrompts;
+ const equal=value=>Object.keys(defaultPrompts).every(k=>value[k]===effective[k]);
+ const option=(value,label)=>{const o=document.createElement('option');o.value=value;text(o,label);return o;};
+ select.replaceChildren(option('tomato','番茄采摘（内置）'));
+ const preferredValues=preferred?.startsWith('saved:')?cfg.prompt_presets?.[preferred.slice(6)]:null;
+ let selected=preferredValues&&equal(preferredValues)?preferred:equal(defaultPrompts)?'tomato':null;
+ for(const [name,values] of Object.entries(cfg.prompt_presets||{})){
+  const value='saved:'+name;select.append(option(value,name));
+  if(selected===null&&equal(values))selected=value;
+ }
+ if(selected===null){select.append(option('custom','自定义（当前）'));selected='custom';}
+ select.value=selected;
+}
+$('prompt-preset').onchange=()=>{
+ const selected=$('prompt-preset').value;
+ if(selected==='custom')return;
+ const values=selected==='tomato'?defaultPrompts:cfg.prompt_presets[selected.slice(6)];
+ cfg.prompt_templates=structuredClone(values);dirty=true;renderPromptPresets();
+ notice('任务预设已切换，请点击“保存设置”。沿用采集时指令模式仍使用原记录。');
+};
+function editorPrompts(){
+ const values=Object.fromEntries(Object.keys(defaultPrompts).map(k=>[k,$('prompt-text-'+k).value.trim()]));
+ if(Object.values(values).some(v=>!v)){text($('prompt-editor-error'),'请填写整任务及各阶段的指令。');return null;}
+ return values;
+}
+$('save-prompt-preset').onclick=()=>{
+ const values=editorPrompts(),name=$('prompt-preset-name').value.trim();if(!values)return;
+ if(!name||name==='番茄采摘'){text($('prompt-editor-error'),'请给自己的预设命名；“番茄采摘”为内置预设。');return;}
+ cfg.prompt_presets={...(cfg.prompt_presets||{}),[name]:structuredClone(values)};
+ cfg.prompt_templates=values;dirty=true;renderPromptPresets('saved:'+name);$('prompt-editor').close();
+ notice('预设“'+name+'”已应用，请点击“保存设置”。同名预设会更新。');
+};
 function renderPromptHelp(){
  text($('prompt-help'),$('prompt_mode').value==='recorded'?'自动读取采集运行时记录的模型指令，无需再填；不是F01～F04接管原因。':'可点“编辑训练指令”修改整任务或各阶段文本，保存后复用；阶段仍来自实际控制记录。');
 }
@@ -52,13 +85,13 @@ $('prompt_mode').addEventListener('change',renderPromptHelp);
 $('edit-prompts').onclick=()=>{
  const values=cfg.prompt_templates||defaultPrompts;
  for(const key of Object.keys(defaultPrompts))$('prompt-text-'+key).value=values[key];
+ const selected=$('prompt-preset').value;$('prompt-preset-name').value=selected.startsWith('saved:')?selected.slice(6):'';
  text($('prompt-editor-error'),'');$('prompt-editor').showModal();
 };
 $('cancel-prompts').onclick=()=>$('prompt-editor').close();
 $('apply-prompts').onclick=()=>{
- const values=Object.fromEntries(Object.keys(defaultPrompts).map(k=>[k,$('prompt-text-'+k).value.trim()]));
- if(Object.values(values).some(v=>!v)){text($('prompt-editor-error'),'请填写整任务及各阶段的指令。');return;}
- cfg.prompt_templates=values;dirty=true;$('prompt-editor').close();notice('训练指令已应用，请点击“保存设置”。');
+ const values=editorPrompts();if(!values)return;
+ cfg.prompt_templates=values;dirty=true;renderPromptPresets();$('prompt-editor').close();notice('训练指令已应用，请点击“保存设置”。');
 };
 function nativeMode(){return (cfg?.output_profile||'native_indexed_v2')==='native_indexed_v2';}
 function renderMode(){$('roi-settings').hidden=$('image_mode').value!=='four';renderPromptHelp();const n=nativeMode(),layered=n&&$('materialize_training').checked;text($('pipeline-hint'),layered?'原包核验 → 原生母本到202 → 完整normal → 按原因封包BC / 完整RECAP到28':n?'录制端核验 → 原生转换 → 视频与编码核验 → 成品完整核验 → 封批与按设置上传':'清洗 → 30Hz转换 → BC / RECAP分批 → 按设置上传');text($('layout-hint'),layered?'先保存完整normal；BC按接管原因提取并独立封包，RECAP保留完整过程及正负信号。F04不参与训练。':n?'A/B逐条转换并核验，攒够条数后收集为批次，也可提前封批。BC/RECAP共用原生底层数据，清洗、30Hz、Prompt和ROI在加载时应用。':'BC、RECAP与A/B分开存放；转换时清洗并生成30Hz视频，不做speedup。');$('training_fps').disabled=!layered;for(const k of ['bc_root','recap_root'])$(k).closest('label').hidden=!layered;}
@@ -72,7 +105,7 @@ function validationSummary(v){if(!v)return '历史记录：未登记分层核验
 function visibleWarnings(item){return item.validation?.output_profile==='native_indexed_v2'?[]:(item.warnings||[]);}
 function render(s){last=s;renderBCQueue(s.bc_queue);renderTrial(s.trial_report);text($('server-state'),'本机已连接');$('server-state').className='pill';text($('disk'),s.disk?`可用空间 ${(s.disk.free/1024**3).toFixed(1)} GiB`:'');const running=['running','starting','stopping'].includes(s.runtime.state);text($('runtime'),names[s.runtime.state]||s.runtime.state);text($('progress'),s.runtime.error||`${names[s.progress.phase]||s.progress.phase||''} ${s.progress.episode||s.progress.batch||''}`);$('save').disabled=running;$('start').disabled=running||(!nativeMode()&&$('image_mode').value==='four'&&!roiReady);$('retry').disabled=running;$('stop').disabled=!running;$('flush').disabled=s.runtime.state!=='running';document.querySelectorAll('main section input,main section select,main section [data-browse]').forEach(e=>e.disabled=running);syncGroupControls(running);const counts={};for(const i of s.items)counts[i.state]=(counts[i.state]||0)+1;$('counts').replaceChildren(...Object.entries(counts).map(([k,v])=>{const span=document.createElement('span');span.className='badge';text(span,`${names[k]||k} ${v}`);return span;}));$('items').replaceChildren();for(const i of s.items){const tr=document.createElement('tr');cell(tr,i.episode);cell(tr,`${i.group} / ${{success:'成功',failure:'失败',unknown:'结果未知'}[i.task_result]||'待填写'}`);cell(tr,names[i.state]||i.state);cell(tr,i.release?.status==='released'?'已归档 · 本机原包已释放':names[i.raw_state]||i.raw_state);const media=cell(tr,i.media?`原包 ${i.media.recorded_rgb_count} 路RGB；存储 ${i.media.output_rgb_count||'待生成'} 路${i.media.load_rgb_count?' / 加载 '+i.media.load_rgb_count+' 路':''}`:'待验收');const released=s.batches.find(b=>b.id===i.batch_id)?.release;if(released)media.append(document.createTextNode(' · 本机成品'+(released.status==='released'?'已释放':'释放中')));else for(const p of Object.keys(i.outputs||{}))media.append(button(`预览 ${p}`,()=>openPreview(i.id,p)));const detail=cell(tr,[validationSummary(i.validation),i.error,i.raw_error,i.cleanup_error,...Object.values(i.excluded||{}),...visibleWarnings(i)].filter(Boolean).join('\n')||'—');if(i.error||i.raw_error||i.cleanup_error)detail.className='error';$('items').append(tr);}$('batches').replaceChildren(...s.batches.slice(-8).reverse().map(b=>{const p=document.createElement('p');text(p,`${b.id} · ${b.members.length} 条 · ${names[b.state]||b.state}${b.release?' · '+(b.release.status==='released'?'本机成品已释放':'本机成品释放中'):''}${b.cleanup_error?' · '+b.cleanup_error:''}${b.bc_ignored_reason_rows?' · BC未收录（normal保留）：'+Object.entries(b.bc_ignored_reason_rows).map(([k,n])=>k+' '+n+'行').join('，'):''}${b.training_validation?' · '+Object.values(b.training_validation).map(v=>v.variant+': '+v.frames+'帧 / '+v.episodes+'段').join('；'):''}${b.error?' · '+b.error:''}`);if(b.error||b.cleanup_error)p.className='error';return p;}));}
 function renderBCQueue(q){const node=$('bc-queue');if(!node)return;const counts={};for(const c of Object.values(q?.clips||{})){if(c.state==='pending')counts[c.reason]=(counts[c.reason]||0)+1;}text(node,Object.entries(counts).map(([r,n])=>r+' 待封包 '+n+'条').concat((q?.batches||[]).map(b=>b.reason+' · '+b.clips.length+'条 · '+(names[b.state]||b.state)+(b.error?' · '+b.error:''))).join('；')||'暂无待封包接管片段');}
-async function action(kind){try{if(kind==='save'){const value=read(cfg);value.group_policies=readGroupPolicies();value.upload_raw=Object.values(value.group_policies).some(p=>p.upload);value.upload_202=Object.values(value.group_policies).some(p=>p.convert);if(value.output_profile==='native_indexed_v2')value.purpose_layout='reason-recap-v2';value.purposes=['BC','RECAP'].filter(p=>$(p).checked);const s=await api('save',value);cfg=s.settings;dirty=false;fields(cfg);renderROIProfile(cfg.roi.profile);renderGroupPolicies();render(s);checkExportSetup();notice('设置已保存。');}else{if(kind==='start'&&dirty)throw Error('设置有修改，请先保存');render(await api(kind,{}));notice({start:'已开始自动处理。',stop:'已请求停止，当前作业会完成收尾。',flush:'已请求提前封批；待当前转换完成后处理。',retry:'已重试待修正项和上传队列。'}[kind]);}}catch(e){notice(e.message,true);}}
+async function action(kind){try{if(kind==='save'){const value=read(cfg);value.group_policies=readGroupPolicies();value.upload_raw=Object.values(value.group_policies).some(p=>p.upload);value.upload_202=Object.values(value.group_policies).some(p=>p.convert);if(value.output_profile==='native_indexed_v2')value.purpose_layout='reason-recap-v2';value.purposes=['BC','RECAP'].filter(p=>$(p).checked);const s=await api('save',value);cfg=s.settings;dirty=false;fields(cfg);renderROIProfile(cfg.roi.profile);renderPromptPresets();renderGroupPolicies();render(s);checkExportSetup();notice('设置已保存。');}else{if(kind==='start'&&dirty)throw Error('设置有修改，请先保存');render(await api(kind,{}));notice({start:'已开始自动处理。',stop:'已请求停止，当前作业会完成收尾。',flush:'已请求提前封批；待当前转换完成后处理。',retry:'已重试待修正项和上传队列。'}[kind]);}}catch(e){notice(e.message,true);}}
 for(const key of ['save','start','stop','flush','retry'])$(key).onclick=()=>action(key);
 document.querySelectorAll('main input,main select').forEach(e=>e.addEventListener('change',()=>{dirty=true;}));
 async function browseAt(path){const live=read(cfg);const s=await api('browse',{path,files:browse.files,server:browse.server?live[browse.server]:null});browse.current=s.path;browse.parent=s.parent;$('browse-path').value=s.path;$('browse-list').replaceChildren(...s.entries.map(e=>button((e.directory===false?'📄 ':'📁 ')+e.name,()=>{if(e.directory===false){$(browse.id).value=e.path;dirty=true;$('browser').close();}else return browseAt(e.path);})));}
@@ -83,7 +116,7 @@ function setVideo(){if(!preview)return;if(preview.native)preview.annotations=pre
 $('trial-native-preview').onclick=()=>openPreview('trial-native','NATIVE').catch(e=>notice(e.message,true));
 $('video-key').onchange=setVideo;$('preview-close').onclick=()=>{$('video').pause();$('preview').close();};$('preview').addEventListener('close',()=>$('video').pause());$('video').ontimeupdate=()=>{const s=preview?.annotations.segments.find(s=>$('video').currentTime>=s.start_seconds&&$('video').currentTime<s.end_seconds);text($('current-stage'),s?`第 ${s.segment_index} 段 · ${s.label} · ${s.recorded_stage}`:'');};
 async function refresh(){try{render(await api('status'));if(document.querySelector('main>details').open)text($('logs'),(await api('logs')).text);}catch(e){text($('server-state'),'本机服务未连接');$('server-state').className='pill error';notice(e.message,true);}}
-(async()=>{try{const b=await api('bootstrap');token=b.token;cfg=b.snapshot.settings;fields(cfg);renderROIProfile(cfg.roi.profile);renderGroupPolicies();for(const p of ['BC','RECAP'])$(p).checked=cfg.purposes.includes(p);render(b.snapshot);checkExportSetup();checkServer("data_server",false);checkServer("training_server",false);setInterval(refresh,2500);}catch(e){notice(e.message,true);}})();
+(async()=>{try{const b=await api('bootstrap');token=b.token;cfg=b.snapshot.settings;fields(cfg);renderROIProfile(cfg.roi.profile);renderPromptPresets();renderGroupPolicies();for(const p of ['BC','RECAP'])$(p).checked=cfg.purposes.includes(p);render(b.snapshot);checkExportSetup();checkServer("data_server",false);checkServer("training_server",false);setInterval(refresh,2500);}catch(e){notice(e.message,true);}})();
 
 for(const key of ['materialize_training','training_fps'])$(key).addEventListener('change',()=>{renderMode();checkExportSetup();});
 

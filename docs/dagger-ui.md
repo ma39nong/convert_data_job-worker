@@ -286,3 +286,5 @@ ROI 裁剪方式在界面显示为“右手持串与番茄区域”。`in_hand11
 `prompt_templates` 随任务配置及原生成品加载计划保存，生成normal时保留到来源上下文，独立BC封包时沿用该来源的纠偏指令。旧配置缺少此项时使用原模板；不回写原MCAP，不改变接管原因、原始阶段与原始Prompt。
 
 采集端核对依据：`franka3-sharpa-pi05` 的 `franka-sharpa-dagger` 分支中，`deploy/fr3_sharpa_control/operator_review.py` 管理任务结果及 F01～F04原因；`deploy/fr3_sharpa_runtime/dagger.py` 在控制帧写入 `stage` 和 `prompt`；`dagger_execution.py` 将实际模型指令传给执行与录制。因此评价原因与原录制指令是两种独立信息。
+
+“任务指令预设”内置“番茄采摘”。编辑训练指令后填写预设名称并点击“保存为预设”，再点击主界面“保存设置”，即可持久保留并一键切换。同名预设会更新；内置预设不覆盖。“应用”只修改当前指令，命名预设保持原样。预设仅保存整任务和四类阶段文本，不修改图像、服务器、训练频率或原始标记；沿用采集时指令模式继续使用原记录。配置字段 `prompt_presets` 保存个人命名模板，加入预设库本身不改变转换身份，真正选用的 `prompt_templates` 才影响转换结果。

@@ -37,3 +37,16 @@ def test_custom_template_load_plan_and_recap_cache():
  assert len(seen)==2 and seen[0]['prompt_templates']==templates()
  loader.load_plan['prompt_templates']['goal']='Changed goal'
  loader.sample_episode(0,purpose='recap');assert len(seen)==3
+
+
+def test_named_presets_save_without_changing_effective_conversion(tmp_path):
+ old=config.defaults();old.pop('prompt_presets')
+ original=config.validate(old);assert original['prompt_presets']=={}
+ custom=templates();custom['goal']='My task'
+ bank=config.validate({**original,'prompt_presets':{'我的任务':custom}})
+ assert config.identity(bank)==config.identity(original)
+ write_json(tmp_path/'settings.json',bank)
+ restored=config.load(tmp_path);assert restored['prompt_presets']['我的任务']==custom
+ selected=config.validate({**restored,'prompt_templates':restored['prompt_presets']['我的任务']})
+ assert config.identity(selected)!=config.identity(original)
+ assert selected['roi']==original['roi'] and selected['training_fps']==original['training_fps']

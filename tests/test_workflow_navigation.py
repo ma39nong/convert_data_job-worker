@@ -34,6 +34,8 @@ def test_unified_server_modes_and_independent_settings(tmp_path,monkeypatch):
         assert 'id="bc-save-settings"' in b and 'id="category-settings"' in b
         assert b'applyInputFormat' in get('/app.js')
         assert get('/workspace-header.css')
+        assert 'src="/ssh-status.js"' in a and 'src="/ssh-status.js"' in b
+        assert b'root.SSHStatus' in get('/ssh-status.js')
         ordinary=json.loads(get('/api/bootstrap'));dag=json.loads(get('/api/dagger/bootstrap'))
         assert ordinary['token']==dag['token'] # one local service, separate workflow managers
         assert 'tasks' in ordinary['snapshot'] and dag['snapshot']['runtime']['state']=='stopped'

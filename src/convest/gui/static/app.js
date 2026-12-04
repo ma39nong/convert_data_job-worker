@@ -873,7 +873,7 @@ function syncTrainingPort() {
       el.value = port;
     });
 }
-async function check(server) {
+async function check(server, force = true) {
   const prefix = server === "data_server" ? "data" : "training",
     chip = server === "data_server" ? "data-chip" : "train-chip";
   const target = clone(draft[server]);
@@ -886,13 +886,16 @@ async function check(server) {
   $(chip).textContent = "连接中…";
   $(chip).className = "connection-chip";
   try {
-    const v = await api("/api/check", { server: target });
+    const tested = await SSHStatus.check(target, () => api("/api/check", { server: target }), force);
+    if (!tested.ok) throw Error(tested.error);
+    const v = tested.result;
     if (!currentCheck()) return;
     $(prefix + "-result").textContent = v.rsync
       ? "SSH / rsync 已就绪"
       : "SSH 已连接，但远端缺少 rsync";
     $(chip).className = "connection-chip " + (v.rsync ? "ok" : "bad");
     $(chip).textContent = v.rsync ? "已连接" : "缺少 rsync";
+    $(prefix + "-result").textContent += " · 测试于 " + SSHStatus.time(tested);
     $(chip).title = $(prefix + "-result").textContent;
   } catch (e) {
     if (!currentCheck()) return;
@@ -1226,8 +1229,8 @@ async function init() {
     renderTasks();
     renderProgress();
     await refresh();
-    check("data_server");
-    check("training_server");
+    check("data_server", false);
+    check("training_server", false);
     setInterval(refresh, 2000);
   } catch (e) {
     toast("界面初始化失败：" + e.message, true);

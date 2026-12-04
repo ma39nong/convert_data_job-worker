@@ -991,8 +991,8 @@ A_t = sum(r_t ... r_(t+n-1)) + V(s_(t+n)) - V(s_t)
 - 动作chunk不跨无效边界；F04与无效critic窗口不参与相应loss；`feedback=0`不作负标签。
 - `advantage`需要真实critic预测，连续值、二值条件、人工反馈和reward四者分开保存；数据文件保持原样。
 
-### 统一转换工作台（data-convert）
+### 统一转换工作台（main）
 
-默认主分支为 `data-convert`。旧 `main` 的 GitHub/GitLab 版本分别保存在历史标签 `archive/main-github-20261204`、`archive/main-gitlab-20261204`；标签保留其旧部署配置与历史 ROSbag 生命周期适配，未将这些独有功能标作已合入新版。
+默认主分支为 `main`（由整合后的 `data-convert` 改名）。整合前旧 `main` 的 GitHub/GitLab 版本分别保存在历史标签 `archive/main-github-20261204`、`archive/main-gitlab-20261204`；标签保留其旧部署配置与历史 ROSbag 生命周期适配，未将这些独有功能标作已合入新版。
 
 统一版本在同一服务提供“遥操数据转换”（`/`）和“DAgger数据转换”（`/dagger`）两个入口，使用相同顶部导航。遥操入口已同步普通转换最新原生母本、10/20/30Hz normal/speedup及按配置根目录交付流程；DAgger继续normal/BC/RECAP流程。两套配置、队列、原包备份及交付凭据独立，不合并历史任务或迁移已有数据。启动`./scripts/start_gui.sh`可访问两个入口；也保留`./scripts/start_dagger_gui.sh --port 8770`直接打开DAgger页面。切换顶部入口仅跳转页面，不启动处理。

@@ -85,7 +85,7 @@ $('save-prompt-preset').onclick=()=>{
  notice('预设“'+name+'”已应用，请点击“保存设置”。同名预设会更新。');
 };
 function renderPromptHelp(){
- const source={recorded:'沿用采集时的指令（未复核）：保留当时模型收到的文字，可能包含阶段误判。',reason:'按接管原因配置训练目标；未映射区间使用整任务指令，阶段保留未知。',stage:'历史模式：按采集阶段匹配指令，采集阶段未经人工复核。',goal:'整条使用任务指令，不要求阶段标注，也不补造阶段标签。'};
+ const source={reason:'按接管原因配置训练目标；未映射区间使用整任务指令，阶段保留未知。',goal:'整条使用任务指令，不要求阶段标注，也不补造阶段标签。'};
  text($('prompt-summary'),source[$('prompt_mode').value]);
  text($('prompt-help'),'采集记录、接管原因和训练标注分别保留。只有需要修改目标时才编辑设置。');
 }

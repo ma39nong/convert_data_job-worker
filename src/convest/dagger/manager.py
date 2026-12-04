@@ -27,7 +27,7 @@ def alive(runtime,root):
 
 class Manager:
     def __init__(self,root=None):
-        self.root=Path(root or config.ROOT);self.settings=config.load(self.root)
+        self.root=Path(root or config.ROOT);self.settings=config.for_gui(config.load(self.root))
         self.lock=threading.RLock();self.child=None
     def current(self):
         version=read(self.root/'current.json',{}).get('version','')
@@ -41,7 +41,7 @@ class Manager:
     def save(self,value):
         with self.lock:
             if self.status()['state'] in ('starting','running','stopping'):raise ValueError('先停止并等待当前作业收尾，再保存设置')
-            self.settings=config.validate(value);write_json(self.root/'settings.json',self.settings)
+            self.settings=config.for_gui(value);write_json(self.root/'settings.json',self.settings)
             return self.snapshot()
     def start(self):
         with self.lock:

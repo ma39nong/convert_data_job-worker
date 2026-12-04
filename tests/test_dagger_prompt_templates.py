@@ -52,8 +52,8 @@ def test_named_presets_save_without_changing_effective_conversion(tmp_path):
  assert selected['roi']==original['roi'] and selected['training_fps']==original['training_fps']
 
 
-def test_new_defaults_use_recorded_but_saved_modes_are_not_migrated(tmp_path):
- assert config.defaults()['prompt_mode']=='recorded'
+def test_new_defaults_use_reason_but_historical_specs_are_not_migrated(tmp_path):
+ assert config.defaults()['prompt_mode']=='reason'
  for mode in ('stage','goal','recorded'):
   saved={**config.defaults(),'prompt_mode':mode}
   write_json(tmp_path/'settings.json',saved)
@@ -69,3 +69,14 @@ def test_prompt_receipt_reads_actual_episode_text_and_keeps_history(tmp_path):
  assert prompt_receipt(root,'recorded',correction=True)['source']=='接管原因对应的纠偏目标'
  assert prompt_receipt(tmp_path/'old-missing','stage') is None
  assert proof['source']=='采集时的实际指令'
+
+
+def test_gui_replaces_retired_choices_without_rewriting_old_spec(tmp_path):
+ from convest.dagger.manager import Manager
+ for mode in ('stage','recorded','goal','reason'):
+  saved={**config.defaults(),'prompt_mode':mode};write_json(tmp_path/'settings.json',saved)
+  before=(tmp_path/'settings.json').read_bytes()
+  manager=Manager(tmp_path)
+  assert manager.settings['prompt_mode']==('reason' if mode in ('stage','recorded') else mode)
+  assert (tmp_path/'settings.json').read_bytes()==before
+  assert config.load(tmp_path)['prompt_mode']==mode

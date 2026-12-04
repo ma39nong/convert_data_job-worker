@@ -67,6 +67,8 @@ test('prompt controls are optional and the visible summary follows saved source'
  const nodes={},get=id=>nodes[id]??={value:'',textContent:''};
  const ctx={$:get,text:(n,v)=>n.textContent=v};vm.createContext(ctx);
  vm.runInContext(src.slice(src.indexOf('function renderPromptHelp()'),src.indexOf("$('prompt_mode').addEventListener")),ctx);
- get('prompt_mode').value='recorded';ctx.renderPromptHelp();assert.match(get('prompt-summary').textContent,/未复核/);
- get('prompt_mode').value='stage';ctx.renderPromptHelp();assert.match(get('prompt-summary').textContent,/未经人工复核/);
+ get('prompt_mode').value='reason';ctx.renderPromptHelp();assert.match(get('prompt-summary').textContent,/接管原因/);
+ get('prompt_mode').value='goal';ctx.renderPromptHelp();assert.match(get('prompt-summary').textContent,/不要求阶段标注/);
+ const options=section.match(/<select id="prompt_mode">([\s\S]*?)<\/select>/)[1];
+ assert.equal((options.match(/<option /g)||[]).length,2);assert.doesNotMatch(options,/value="(?:stage|recorded)"/);
 });

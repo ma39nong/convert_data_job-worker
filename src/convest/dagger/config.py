@@ -29,7 +29,7 @@ def defaults():
       normal_root=TRAIN+'/normal/full-block-more/dagger/dagger-data-early',
       speedup_root=TRAIN+'/speedup/full-block-more/dagger/dagger-data-early',
       training_fps=30,materialize_training=True,bc_root=TRAIN+'/BC/full-block-more/dagger/dagger-data-early',recap_root=TRAIN+'/RECAP/full-block-more/dagger/dagger-data-early',
-      purpose_layout='reason-recap-v2',bc_batch_size=20,batch_size=20,purposes=['BC','RECAP'],image_mode='three',prompt_mode='recorded',prompt_templates=None,prompt_presets={},reason_stage_map=None,reason_presets={},
+      purpose_layout='reason-recap-v2',bc_batch_size=20,batch_size=20,purposes=['BC','RECAP'],image_mode='three',prompt_mode='reason',prompt_templates=None,prompt_presets={},reason_stage_map=None,reason_presets={},
       upload_raw=True,upload_202=True,upload_28=True,follow_trim_s=.3,pre_takeover_s=1.,
       poll_seconds=3,stable_seconds=5,enrich_missing=False,round=1,scenario_tag='ID',operator_id='',
       success_criteria='',max_duration_s=120,
@@ -102,6 +102,13 @@ def validate(value):
     for name in ('locator','norm_stats','python'):
         roi[name]=path(roi[name]) if roi[name] else ''
     if roi['profile'] not in ('in_hand119_right_truss_v1','old100_r11') or roi['device'] not in ('cpu','cuda'):raise ValueError('ROI 模式或设备无效')
+    return cfg
+
+
+def for_gui(value):
+    """New editable GUI choices; immutable historical specs still use validate."""
+    cfg=validate(value)
+    if cfg['prompt_mode'] in ('stage','recorded'):cfg['prompt_mode']='reason'
     return cfg
 
 

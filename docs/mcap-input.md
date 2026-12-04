@@ -57,3 +57,70 @@ Sharpa 录制器 1.2.0 的四路动作可直接根据设备声明适配：左右
 2026-11-30 已用用户提供的 A90/B96/C97/D101 真实样包验证完整文件清单、MCAP CRC/计数及共享引用。D101 的只读兼容视图已通过数值流和必需 RGB/头部深度/十指触觉读取检查；这不是清洗、30Hz 对齐或训练发布的整链验收。该次验收按默认必需触觉合同检查，因此未启用触觉的 A90/B96 只归档并报告缺失通道。随后用户明确要求三个高级开关同时接入实际转换：在 GUI 中取消“转换双手触觉”并保存后，可按不含触觉字段的合同转换此类录制；仍勾选时按右侧策略处理缺失：默认“报错”排除整条并继续下一条，“跳过”补零并记录未采集标记。头部/腕部深度同样按各自开关和策略读取、校验及输出，已采集流的质量规则不变。补零形状与标记详见 `gui.md`。C97 的执行结果 FAILED 与录制 manifest complete 分开处理，不改写原始执行记录。C/D 正式运行依然只做原包归档，不自动转换。以上不构成录制器完整认证，也不代表已符合第二阶段原生发布规范。
 
 MCAP Python API 依据：[官方 ROS2 读写说明](https://mcap.dev/docs/python/ros2_noenv_example)、[Reader API](https://mcap.dev/docs/python/mcap-apidoc/mcap.reader)。
+
+## 新版原生输出（2026-12）
+
+上文“第二阶段另行开发”描述的是旧30Hz分支行为。现在普通GUI使用
+`native_indexed_v2` 作为MCAP新任务的固定母本合同，不再提供左侧输出格式下拉框；保存设置中没有 `output_profile`
+的历史任务仍解释为 `legacy_30hz_v1`，其旧队列和版本指纹不变。原生模式仅接收MCAP，
+不把SQLite历史包伪装成原生MCAP。不需要DAgger标签、接管分段、轮次或任务时限。
+
+原生流程使用原包自报录制器版本和共享配置作比较依据，运行所附录制端完整S1核验
+（深度逐帧解码）；这不等于S2/S3/S4故障实验认证或人工批准。
+导出保留原始视频时钟、完整原生state/action CDR流、相机帧表和子段索引；
+训练Parquet的异步state/action为null，由加载器按关节名组装。
+Sharpa为58维位置，Wuji为54维位置；旧格式116/58与108/54合同不变。
+相机身份取实际配置，视频只在长边超过640时按规范缩小，否则remux。
+
+原版成品核验报告和`convest_native_compat_v1`修复版报告分别保留；修复仅涉及
+序列号别名及子段边界最近邻查找，范围和原文SHA逐次登记。不把修复版写成
+“未修改原版通过”。失败保留原包及partial报告，不封批、不交付失败成品。
+核验器原文在`tools/conformance`，不得为了让样本通过修改其标准。
+
+勾选的深度/触觉以实际CDR流保留在streams，`processing/<uid>/modalities.json`
+登记采集话题和选择。未采集不生成零帧，不沿用旧格式补零策略；RGB与必要关节流
+缺失则明确失败。原始MCAP仍包含未选输出模态。
+
+所有所选转换类别共同累计条数，按类别分别收集独立已核验包；到条数、24小时或
+点击“立即上传”封批。202保存原始MCAP及原生LeRobot母本，后者放在
+`<lerobot_root>/native-indexed-v2/<类别>/archive-<来源指纹>`。
+来源指纹绑定UID、原包manifest SHA、输出模态及代码版本，不包含训练Hz；
+本机共享归档凭据登记在`outputs/gui/native-archives/`，换档先重核已有202原生母本，
+不覆盖或重复上传它。凭据丢失/远端冲突时保留本机并报错，不用新版本覆盖母本。
+
+右侧“训练采样率”选择30、20、10Hz，默认30。使用配套普通加载器对齐，再实际生成：
+`<normal_root>/<类别>/<批次>`和
+`<speedup_root>/<类别>/<批次>`，不再只交付加载计划。
+不自动加入30hz/20hz/10hz目录；频率只控制对齐参数。换档后的存储位置由用户自行选择。
+202母本保留原始时钟，训练Parquet/MP4均使用所选统一频率，两个版本的fps相同；
+speedup由既有AdaTempo减少时长/帧数，不能把改播放fps当加速。
+保留真实源UID、母本指纹、源数值时间/观测动作索引和视频帧/PTS映射。
+训练normal不含深度/触觉，state/action保持原生位置合同（Sharpa58/58、Wuji54/54）；
+旧格式116/58与108/54不改变，旧模型的数据维度配置不能仅按文件夹名字推断。
+这是`aligned_lerobot_v21`派生合同，原生规范两套核验适用于202母本；
+派生成品另做全量数值、维数、时间网格、视频PTS/帧数与清单校验，不假称其为原生存储认证。
+OSS仍沿用完整SHA、中转原子发布及最终凭据流程。两版和审计附件分别验收后才释放本机大文件。
+
+独立从已下载/挂载的202原生母本重新派生（无需MCAP）：
+
+```bash
+PYTHONPATH=outputs/gui/native-runtime:src .venv/bin/python -m convest.native.training \
+  /path/to/verified-native-bundle-or-collection --out /path/to/new-pair --fps 20
+```
+
+双臂静止清洗复用原100ms/1e-4rad及接收时间，数值新鲜度不超过原150ms；
+相机按半周期容差选帧，加载采样缺口拆段，训练对齐不会产生新的真实拍摄信息。
+没有DAgger动作权重、标签、接管前窗口或BC/RECAP规则。
+
+原包按类别授权，仅完整备份、共享资产验证及转换安全封批后删除；转换失败的原包保留。
+原生本机data/videos/streams/indices仅在202、训练端及需要的原包备份均核验后释放，
+元数据、原版/修复版报告、清单和交付凭据保留。断点续传/恢复清理前重核远端文件。
+只归档的C/D类别不跑两套内容核验；D勾选转换时才进入原生核验与转换。
+
+首次部署运行`./scripts/setup_native_runtime.sh`，准备独立PyAV17及核验器依赖。
+不会升级原30Hz的PyAV14环境。可通过`GUI_NATIVE_SITE`指定该隔离运行库目录。
+本地专项测试：
+
+```bash
+PYTHONPATH=outputs/gui/native-runtime:src .venv/bin/python -m pytest tests/test_gui_native.py -q
+```

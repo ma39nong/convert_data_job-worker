@@ -6,7 +6,7 @@ const path = require('node:path');
 
 test('clearing masks existing rows across refresh and task switches, then shows new rows', () => {
   const elements = new Map();
-  const context = vm.createContext({ document: { getElementById(id) {
+  const context = vm.createContext({ document: { querySelector(){return null;}, getElementById(id) {
     if (!elements.has(id)) elements.set(id, {
       classList: { toggle() {} }, getAttribute: () => 'true',
     });
@@ -112,7 +112,7 @@ test('batch footer counts A+B valid sources and no longer shows a 24-hour countd
 
 test('raw preview includes C/D while conversion stays A/B and raw backup counts deduplicate', () => {
   const elements = new Map();
-  const context = vm.createContext({ document: { getElementById(id) {
+  const context = vm.createContext({ document: { querySelector(){return null;}, getElementById(id) {
     if (!elements.has(id)) elements.set(id, {
       classList: { toggle() {} }, getAttribute: () => 'true',
     });

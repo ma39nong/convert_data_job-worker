@@ -24,7 +24,7 @@ def runtime_environment(tmp_path,monkeypatch):
     monkeypatch.setattr(capture_config,'WORKSPACE',tmp_path)
     monkeypatch.setattr(capture_config,'load_config',lambda _:load_config(WORKSPACE/'configs/sharpa.yaml'))
     cfg=config.defaults();task=cfg['tasks'][0]
-    task.update(source=str(tmp_path/'input'),input_format='rosbag')
+    task.update(source=str(tmp_path/'input'),input_format='rosbag',output_profile='legacy_30hz_v1')
     Path(task['source']).mkdir()
     return cfg,task
 

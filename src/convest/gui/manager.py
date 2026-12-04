@@ -82,6 +82,9 @@ class Manager:
                 old=self.state(t['id'])
                 if old['state'] in ('starting','running'):continue
                 if old['state']=='stopping':raise ValueError('当前作业正在收尾，请等待停止完成')
+                if t.get('output_profile')=='native_indexed_v2':
+                    from convest.native.workflow import require_runtime
+                    require_runtime()
                 root,spec=runtime(self.settings,t)
                 old_info=read(root/'runtime.json',{})
                 for child in old_info.get('children',{}).values():
@@ -113,6 +116,9 @@ class Manager:
                 raise ValueError('请先开始当前任务，运行中才能立即上传')
             root=self.current(tid)
             spec=read(root/'spec.json',{})
+            if spec.get('task',{}).get('output_profile')=='native_indexed_v2':
+                durable_json(root/'native-flush.json',{'requested_ns':time.time_ns()})
+                return self.snapshot()
             try:
                 if not group_batches.flush(spec['capture']):
                     raise ValueError('当前没有可封包的有效录制，请等待清洗、转换完成')
@@ -130,6 +136,8 @@ class Manager:
             root=self.current(tid)
             counts={'data':0,'training':0,'raw':0}
             if root:
+                if read(root/'spec.json',{}).get('task',{}).get('output_profile')=='native_indexed_v2':
+                    durable_json(root/'native-retry.json',{'requested_ns':time.time_ns(),'scope':'upload'})
                 for key,file,sql in [
                     ('raw',root/'raw-archive/state/queue.sqlite3',
                      "UPDATE jobs SET next_ns=0 WHERE state='retry'"),
@@ -149,6 +157,8 @@ class Manager:
             if self.state(tid)['state'] in ('running','starting','stopping'):raise ValueError('请先停止任务并等待收尾后重试')
             root=self.current(tid)
             if root is None:return self.snapshot()
+            if read(root/'spec.json',{}).get('task',{}).get('output_profile')=='native_indexed_v2':
+                durable_json(root/'native-retry.json',{'requested_ns':time.time_ns()})
             for file,queries in [
                 (root/'capture/state/queue.sqlite3',[
                     "UPDATE jobs SET state='retry',attempts=0,next_ns=0 WHERE state IN ('failed','retry')",
@@ -245,6 +255,12 @@ class Manager:
                         batch.update(state='sealed',name=source['name'])
                     for key in ('group_id','group_size','group_total','group_ready'):
                         if key in source:batch[key]=source[key]
+                if saved_task.get('output_profile')=='native_indexed_v2':
+                    native=read(root/'native.json',{'recordings':{},'batches':[]})
+                    item['native']=native
+                    item['processing_policy'].update(output_profile='native_indexed_v2',training_fps=saved_task.get('training_fps',30),materialize_training=saved_task.get('materialize_training',False))
+                    item['jobs']=[dict(route=saved_task['robot']+'-'+r['group'],episode=Path(r['source']).name,state=r['state'],attempts=0,error=r.get('error')) for r in native['recordings'].values()]
+                    item['batches']=[dict(route=saved_task['robot']+'-'+b['group'],batch_id=b['id'],name=b['id'],state=b['state'],frames=b['frames'],sources=b['sources'],deadline_ns=0,remote_path=None) for b in native['batches']]
                 item['capture_status']=read(capture/'status.json',{})
                 for row in item['training']:
                     source=json.loads(row.pop('spec'))

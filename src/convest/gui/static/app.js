@@ -89,6 +89,7 @@ const names = {
   original_final_hash: "原包完整校验",
   queued_for_upload: "已加入上传队列",
   upload_manifest: "生成上传清单",
+  training_alignment:"生成所选Hz的normal/speedup",recorder_check:"新版录制端核验",native_export:"生成原生LeRobot",native_codec_audit:"原版媒体与编码核验",native_audit:"原生成品兼容修复版核验",
 };
 const label = (x) => names[x] || x || "等待开始";
 function bytes(n) {
@@ -151,6 +152,7 @@ const uploadFields = [
   "lerobot_root",
   "normal_root",
   "speedup_root",
+  "native_root",
 ];
 function generateUploadPaths(t) {
   const base = "/data/data-demo/real/" + t.project.trim() + "/data/";
@@ -165,6 +167,7 @@ function generateUploadPaths(t) {
   t.lerobot_root = base + "lerobot/" + suffix;
   t.normal_root = train + "normal/" + t.scene.trim();
   t.speedup_root = train + "speedup/" + t.scene.trim();
+  t.native_root = train + "native-indexed-v2/" + t.scene.trim();
 }
 function renderUploadPaths() {
   const t = current();
@@ -264,9 +267,32 @@ function renderTransitPreview() {
     html +
     '<p class="hint">日期、编号按实际批次生成。最终副本和完成凭据保留，仅自动删除该批中转文件。</p>';
 }
+function applyInputFormat(t, format) {
+  t.input_format=format;
+  t.output_profile=format==="mcap"?"native_indexed_v2":"legacy_30hz_v1";
+  t.materialize_training=true;
+  if(format==="rosbag")t.training_fps=30;
+}
+function nativeMode(t) {return t?.output_profile === "native_indexed_v2";}
+function nativeTrainingRoot(t) {return t?.native_root || "";}
+function renderOutputProfile(t) {
+  const native=nativeMode(t), materialized=native && t?.materialize_training !== false;
+  $("normal-behavior-hint").textContent=native?"按所选训练频率对齐RGB和state/action，实际保存normal成品。":"保留全部轨迹与帧，移除训练暂不使用的深度和触觉字段。";
+  $("speedup-behavior-hint").textContent=native?"压缩轨迹时间，数值与视频仍按相同训练Hz保存。":"在本机做轨迹时间压缩，同步处理图像，保持原始帧率。";
+  $("training_fps").disabled=!native;$("training_fps").value=String(t?.training_fps||30);
+  $("training-rate-hint").textContent=native?"训练对齐频率：normal和speedup均按所选Hz落盘；202原生母本保持不变。":"旧格式固定30Hz；20/10Hz请使用新版原生母本。";
+  $("native-training-settings").hidden=!native || materialized;$("legacy-training-settings").hidden=native && !materialized;
+  $("native-training-preview").textContent=nativeTrainingRoot(t)+"/{类别}/{批次}/";
+  const robotSelect=$("robot");
+  if(robotSelect.options){robotSelect.options[0].text=native?"Sharpa · 原生位置58 / 58":"Sharpa · 116 / 58";robotSelect.options[1].text=native?"Wuji · 原生位置54 / 54":"Wuji · 108 / 54";}
+
+  $("output-profile-hint").textContent=native ? "新版原生：MCAP → 两套核验 → 202原生母本。右侧按30/20/10Hz生成并保存normal和speedup；202母本不重采样。" : "旧版：ROSbag/MCAP → 原清洗及30Hz LeRobot → normal/speedup。保持历史合同；不标为新版原生格式核验通过。";
+  for(const key of ["head_depth_missing_policy","wrist_depth_missing_policy","hand_tactile_missing_policy"]){const el=document.querySelector('[data-task="'+key+'"]');if(el){el.disabled=native;el.title=native?"原生模式不生成缺失模态的补零样本":"";}}
+}
 function renderPreviews() {
   renderTransitPreview();
   const t = current();
+  renderOutputProfile(t);
   const previews = [
     ["raw-preview", "raw_root", "episode…"],
     ["data-preview", "lerobot_root", "MMDD_起号_止号_data_lerobot"],
@@ -283,6 +309,15 @@ function renderPreviews() {
           .join("<br>")
       : "添加任务后配置存储路径";
   });
+  if(nativeMode(t)) {
+    $("data-preview").textContent=(t.lerobot_root||"")+"/native-indexed-v2/{类别}/archive-{来源指纹}/";
+    if(t.materialize_training !== false) {
+      for(const [id,key,variant] of [["normal-preview","normal_root","normal"],["train-preview","speedup_root","speedup"]]){
+        $(id).textContent=(t[key]||"").replace(/\/+$/,"")+"/{类别}/{批次}/";
+      }
+      $("oss-transit-content").textContent="按所选"+(t.training_fps||30)+"Hz分别交付normal和speedup；沿用已保存的OSS中转与最终根目录，完整验收后清理中转。";
+    }
+  }
   const source = (t?.source || "").replace(/\/+$/, "");
   const group = source.split("/").pop();
   $("source-preview").innerHTML = t
@@ -443,6 +478,25 @@ function transferCard(title, p, violet = false, count = "") {
     "</div>"
   );
 }
+function renderNativeProgress(t,s) {
+  const n=s.native||{recordings:{},batches:[]}, records=Object.values(n.recordings), batches=n.batches;
+  $("metrics").innerHTML=[["待转换",records.filter(r=>!["converted","skipped_history"].includes(r.state)).length],["本机核验完成",records.filter(r=>r.state==="converted").length],["202原生批次",batches.filter(b=>b.deliveries["202"]).length],["训练已交付批次",batches.filter(b=>b.deliveries["28"]).length]].map(([k,v])=>'<div class="metric"><div class="label">'+k+'</div><div class="value">'+v+'</div></div>').join("");
+  $("current-phase").textContent=s.error || (s.state==="running" ? ((s.processing?.episode||"")+" · "+label(s.processing?.phase)) : "新版原生工作流已停止，队列与核验报告保留。");
+  const rate=s.processing_policy?.training_fps||t?.training_fps||30;
+  $("transfer-grid").innerHTML=transferCard("MCAP原包 → 202",s.raw_upload,false,"按类别设置备份与释放")+transferCard("原生LeRobot母本 → 202",null,false,batches.filter(b=>b.deliveries["202"]).length+"批完成");
+  if((s.processing_policy||t)?.materialize_training!==false) {
+    for(const variant of ["normal","speedup"]){$("transfer-grid").innerHTML+=transferCard(variant+" · "+rate+"Hz → 训练服务器",null,true,batches.filter(b=>b.training_receipts?.[variant]).length+"批完成");}
+  } else {$("transfer-grid").innerHTML+=transferCard("历史原生加载计划 → 训练服务器",null,true,batches.filter(b=>b.deliveries["28"]).length+"批完成");}
+  const errors=[s.error,...records.map(r=>r.error),...batches.map(b=>b.error),...(s.raw_archives||[]).map(r=>r.error)].filter(Boolean);
+  $("workflow-error").classList.toggle("hidden",!errors.length);$("workflow-error").textContent=errors.slice(0,5).join("\n");
+  const hidden=clearedRecords.get(selected);
+  $("records").innerHTML=records.filter(r=>!hidden?.has(recordKey("job",{route:t.robot+"-"+r.group,episode:r.source.split("/").pop()}))).map(r=>'<tr><td>'+esc(r.source.split('/').pop())+'</td><td>'+esc(r.group)+'</td><td>'+esc(label(r.state))+'</td><td>完整性 '+esc(r.integrity||"待核验")+' / 录制端 '+esc(r.recorder||"待核验")+'</td><td>'+esc(r.error||(r.publication==="PASSED_COMPATIBILITY_VARIANT"?"原生成品兼容修复版通过；原版报告另存":"原生成品待核验"))+'</td></tr>') .join("")+batches.filter(b=>!hidden?.has(recordKey("batch",{route:t.robot+"-"+b.group,batch_id:b.id}))).map(b=>'<tr><td>'+esc(b.id)+'</td><td>'+esc(b.group)+'</td><td>'+esc(label(b.state))+'</td><td>'+esc(b.sources)+'条 / '+esc(b.frames)+'参考行</td><td>'+esc((b.training_pair?b.training_pair.fps+"Hz normal/speedup · ":"")+(b.error||(b.released?"交付核验完成，本机载荷已释放":"本机保留，等待交付与清理")))+'</td></tr>').join("");
+  if(!$("records").innerHTML)$("records").innerHTML='<tr><td colspan="5">暂无原生录制进入队列</td></tr>';
+  $("record-foot").hidden=$("toggle-records").getAttribute("aria-expanded")!=="true";$("clear-records").disabled=!t;
+  const waiting=records.filter(r=>r.state==="converted"&&!r.batch).length;
+  $("batch-clock").hidden=false;$("batch-clock").textContent=waiting+"条原生录制待封批 / "+(t?.batch_group_size||100)+"条；24小时或立即上传封批";
+  renderWorkflowControls(t,s,waiting,false);
+}
 function renderProgress() {
   const t = current(),
     s = state(),
@@ -461,6 +515,7 @@ function renderProgress() {
         : s.state === "stopping"
           ? "stopping"
           : "");
+  if(nativeMode(s.processing_policy || t)){renderNativeProgress(t,s);return;}
   const pending = jobs.filter(
       (j) => !["converted", "excluded"].includes(j.state),
     ).length,
@@ -673,6 +728,9 @@ function renderProgress() {
       "/" + limit + " 条有效录制" +
       (count < limit ? " · 还差 " + (limit - count) + " 条" : " · 等待封包校验") +
       "；达到设定条数自动上传，也可立即上传";
+  renderWorkflowControls(t,s,count,sealing);
+}
+function renderWorkflowControls(t,s,count,sealing) {
   $("runtime-path").textContent = s.root
     ? "运行记录：" +
       s.root +
@@ -943,6 +1001,14 @@ function alignDestinationRows() {
     });
   };
   sync(first, wide && sameExpansion(first));
+  const batch = $("batch-size-settings"), rate = $("training-rate-settings");
+  batch.style.marginTop = "";
+  rate.style.marginTop = "";
+  if (wide && sameExpansion(first) && sameExpansion(second) && batch.getClientRects().length && rate.getClientRects().length) {
+    const delta = batch.getBoundingClientRect().top - rate.getBoundingClientRect().top;
+    rate.style.marginTop = Math.max(0, delta) + "px";
+    batch.style.marginTop = Math.max(0, -delta) + "px";
+  }
   sync(second, wide && sameExpansion(first) && sameExpansion(second));
 }
 function setupDestinationLayout() {
@@ -1015,7 +1081,9 @@ async function init() {
         (el.oninput = () => {
           if (!current()) return;
           current()[el.dataset.task] =
-            el.type === "checkbox" ? el.checked : el.type === "number" ? Number(el.value) : el.value;
+            el.type === "checkbox" ? el.checked : (el.type === "number" || el.dataset.task === "training_fps") ? Number(el.value) : el.value;
+          if(el.dataset.task === "input_format")applyInputFormat(current(),el.value);
+          if(el.dataset.task === "training_fps")current().materialize_training=true;
           if (
             current().auto_upload_paths &&
             ["project", "robot", "scene", "auto_upload_paths", "input_format"].includes(
@@ -1028,6 +1096,7 @@ async function init() {
           renderUploadPaths();
           mark();
           renderTasks();
+          renderProgress();
         }),
     );
     document

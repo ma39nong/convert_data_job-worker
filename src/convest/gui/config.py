@@ -42,18 +42,20 @@ def default_upload_paths(task):
     return {'raw_root': f'{base}/{task.get("input_format","rosbag")}/{robot}/{scene}',
             'lerobot_root': f'{base}/lerobot/{robot}/{scene}',
             'normal_root': f'{train}/normal/{scene}',
-            'speedup_root': f'{train}/speedup/{scene}'}
+            'speedup_root': f'{train}/speedup/{scene}',
+            'native_root': f'{train}/native-indexed-v2/{scene}'}
 
 
 def new_task(index=1):
     tid = 'task-' + uuid.uuid4().hex[:12]
     return {'id': tid, 'name': f'任务 {index}', 'robot': 'sharpa',
-            'input_format': 'mcap', 'project': 'tomato', 'scene': 'full-block-more', 'enabled': True,
+            'input_format': 'mcap', 'output_profile':'native_indexed_v2', 'training_fps':30,'materialize_training':True, 'project': 'tomato', 'scene': 'full-block-more', 'enabled': True,
             'source': str(ROOT / 'demo-input' / tid),
             'raw_root': '/data/data-demo/real/tomato/data/mcap/sharpa/full-block-more',
             'lerobot_root': '/data/data-demo/real/tomato/data/lerobot/sharpa/full-block-more',
             'normal_root': '/mnt/data/train_platform/datasets/tomato_sharpa/normal/full-block-more',
             'speedup_root': '/mnt/data/train_platform/datasets/tomato_sharpa/speedup/full-block-more',
+            'native_root': '/mnt/data/train_platform/datasets/tomato_sharpa/native-indexed-v2/full-block-more',
             'batch_group_size': 100, 'include_existing': True, 'delete_raw': True, 'group_policies':default_group_policies(), 'auto_upload_paths': True, 'delete_lerobot': False,
             **{key: True for key in CONVERSION_OPTIONS}, **missing_policies()}
 
@@ -88,7 +90,15 @@ def validate(settings):
         if t.get('robot') not in ('sharpa', 'wuji'): raise ValueError('当前仅支持 Sharpa 和 Wuji')
         t.setdefault('input_format','rosbag')  # Historical tasks keep their queues and targets.
         if t['input_format'] not in ('rosbag','mcap'):raise ValueError('原包格式须为ROSbag或MCAP')
+        t.setdefault('output_profile','legacy_30hz_v1')
+        if t['output_profile'] not in ('legacy_30hz_v1','native_indexed_v2'):raise ValueError('输出格式无效')
+        if t['output_profile']=='native_indexed_v2' and t['input_format']!='mcap':raise ValueError('新版原生格式需要MCAP输入；历史ROSbag请选择旧30Hz输出')
+        t.setdefault('training_fps',30);t.setdefault('materialize_training',True)
+        if type(t['training_fps']) is not int or t['training_fps'] not in (30,20,10):raise ValueError('训练采样率须为30、20或10Hz')
+        if type(t['materialize_training']) is not bool:raise ValueError('训练落盘开关无效')
+        if t['output_profile']=='legacy_30hz_v1' and t['training_fps']!=30:raise ValueError('旧格式固定30Hz；20/10Hz请使用新版原生母本')
         generated = default_upload_paths(t)
+        t.setdefault('native_root',generated['native_root'])
         # Older custom destinations remain manual; never silently redirect old data.
         t.setdefault('auto_upload_paths', all(t.get(k) == v for k, v in generated.items()))
         t.setdefault('delete_raw',True)  # Kept only for historical settings migration.
@@ -104,7 +114,7 @@ def validate(settings):
         for key in ('enabled', 'include_existing', 'delete_raw', 'auto_upload_paths', 'delete_lerobot'):
             if type(t.get(key)) is not bool: raise ValueError('任务开关无效')
         if t['auto_upload_paths']: t.update(generated)
-        for key in ('source', 'raw_root', 'lerobot_root', 'normal_root', 'speedup_root'): t[key] = path(t.get(key))
+        for key in ('source', 'raw_root', 'lerobot_root', 'normal_root', 'speedup_root','native_root'): t[key] = path(t.get(key))
         source = Path(t['source']).resolve()
         if source == WORKSPACE or WORKSPACE.is_relative_to(source) or source.is_relative_to(ROOT / 'runs'):
             raise ValueError('本机输入不能包含工程目录或运行输出')
@@ -113,7 +123,7 @@ def validate(settings):
                 if source.is_relative_to(other) or other.is_relative_to(source):
                     raise ValueError('启用任务的本机输入目录不能重叠')
             sources.append(source)
-            for server, keys in [('data_server', ('raw_root','lerobot_root')), ('training_server', ('normal_root','speedup_root'))]:
+            for server, keys in [('data_server', ('raw_root','lerobot_root')), ('training_server', ('native_root',) if t['output_profile']=='native_indexed_v2' and not t['materialize_training'] else ('normal_root','speedup_root'))]:
                 for key in keys:
                     p = Path(t[key]); host = tuple(result[server].values())
                     for old_host, old in targets:
@@ -137,11 +147,17 @@ def load_settings():
 def runtime(settings, task):
     delivery = deepcopy(settings.get('training_delivery', DEFAULT_DELIVERY))
     if delivery['mode'] == 'oss':
-        for variant in ('normal', 'speedup'):
-            if not Path(task[variant + '_root']).is_relative_to(delivery['final_root']):
+        keys=('native_root',) if task.get('output_profile')=='native_indexed_v2' and not task.get('materialize_training') else ('normal_root','speedup_root')
+        for key in keys:
+            if not Path(task[key]).is_relative_to(delivery['final_root']):
                 raise ValueError('OSS 中转模式下训练目录须位于 ' + delivery['final_root'])
     semantic = {k: v for k, v in task.items() if k not in ('name', 'enabled', 'auto_upload_paths', 'delete_lerobot', 'batch_group_size', 'delete_raw')}
+    if semantic.get('output_profile','legacy_30hz_v1')=='legacy_30hz_v1':
+        semantic.pop('output_profile',None);semantic.pop('native_root',None);semantic.pop('training_fps',None);semantic.pop('materialize_training',None)  # Exact historical version identity.
     if semantic.get('input_format')=='rosbag':semantic.pop('input_format')  # Preserve old version identities.
+    if task.get('output_profile')=='native_indexed_v2':
+        from convest.native.common import recipe
+        semantic['native_recipe']=recipe()
     version = digest({'task': semantic, 'data_server': settings['data_server'], 'training_server': settings['training_server'],
                       'protocol': 'gui-workflow-v1'})[:20]
     root = ROOT / 'runs' / task['id'] / version
@@ -185,5 +201,9 @@ def runtime(settings, task):
                                       'training_target': settings['training_server'], 'protocol': 'gui-native-training-v1'})
     spec = {'root': str(root), 'capture_file': str(file), 'capture': capture, 'training': training,
             'training_delivery': delivery, 'task': task, 'data_server': settings['data_server'], 'training_server': settings['training_server']}
+    if task.get('output_profile')=='native_indexed_v2':
+        # No legacy converter or AdaTempo materializer may consume this queue.
+        spec['task']={**task,'training_path_format':'configured-root-v1'}
+        if delivery['mode']=='oss' and not task.get('materialize_training') and not Path(spec['task']['native_root']).is_relative_to(delivery['final_root']):raise ValueError('原生训练目录须位于OSS最终根目录')
     durable_json(root/'spec.json', spec)
     return root, spec

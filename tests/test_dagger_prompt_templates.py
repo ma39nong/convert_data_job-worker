@@ -50,3 +50,22 @@ def test_named_presets_save_without_changing_effective_conversion(tmp_path):
  selected=config.validate({**restored,'prompt_templates':restored['prompt_presets']['我的任务']})
  assert config.identity(selected)!=config.identity(original)
  assert selected['roi']==original['roi'] and selected['training_fps']==original['training_fps']
+
+
+def test_new_defaults_use_recorded_but_saved_modes_are_not_migrated(tmp_path):
+ assert config.defaults()['prompt_mode']=='recorded'
+ for mode in ('stage','goal','recorded'):
+  saved={**config.defaults(),'prompt_mode':mode}
+  write_json(tmp_path/'settings.json',saved)
+  assert config.load(tmp_path)['prompt_mode']==mode
+
+
+def test_prompt_receipt_reads_actual_episode_text_and_keeps_history(tmp_path):
+ from convest.dagger.worker import prompt_receipt
+ root=tmp_path/'normal';(root/'meta').mkdir(parents=True)
+ (root/'meta/episodes.jsonl').write_text(json.dumps({'tasks':['recorded lift','recorded pick']})+'\n'+json.dumps({'tasks':['recorded pick']})+'\n')
+ proof=prompt_receipt(root,'recorded')
+ assert proof=={'source':'采集时的实际指令','tasks':['recorded lift','recorded pick']}
+ assert prompt_receipt(root,'recorded',correction=True)['source']=='纠偏目标（harvest）'
+ assert prompt_receipt(tmp_path/'old-missing','stage') is None
+ assert proof['source']=='采集时的实际指令'

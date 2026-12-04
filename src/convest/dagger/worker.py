@@ -28,6 +28,20 @@ def read(file,default):
     return json.loads(file.read_text()) if file.exists() else deepcopy(default)
 
 
+def prompt_receipt(root, mode, *, correction=False):
+    """Read the texts actually used by completed episodes; UI-only evidence."""
+    try:
+        episodes=Path(root)/'meta/episodes.jsonl'
+        if not episodes.is_file():return None
+        tasks=list(dict.fromkeys(task for line in episodes.read_text().splitlines()
+                                for task in json.loads(line).get('tasks',[])))
+        source='纠偏目标（harvest）' if correction else {
+            'recorded':'采集时的实际指令','stage':'按粗阶段配置的训练指令',
+            'goal':'整任务训练指令'}.get(mode,'未登记')
+        return dict(source=source,tasks=tasks)
+    except (OSError,ValueError,TypeError):return None
+
+
 class Engine:
     def __init__(self,root,cfg):
         self.root=Path(root);self.root.mkdir(parents=True,exist_ok=True);self.cfg={**cfg,'output_profile':cfg.get('output_profile',LEGACY)}
@@ -231,19 +245,26 @@ class Engine:
                         normal=materialize(local,target,{**self.cfg,'purposes':[]},self.root/(batch['id']+'-'+group+'-normal.log'))['normal']
                         key=str(Path('normal')/group/batch['id'])
                         batch.setdefault('training_outputs',{})[key]=str(target/'normal')
-                        batch.setdefault('training_validation',{})[key]=normal;self.save()
+                        batch.setdefault('training_validation',{})[key]=normal
+                        receipt=prompt_receipt(target/'normal',self.cfg['prompt_mode'])
+                        if receipt is not None:batch.setdefault('training_prompts',{})[key]=receipt
+                        self.save()
                         if archive_converted(self.cfg):self.deliver_package(batch,'202:'+relative,self.cfg['data_server'],local,Path(self.cfg['lerobot_root'])/relative)
                         if self.cfg['upload_28']:self.deliver_package(batch,'28:'+key,self.cfg['training_server'],target/'normal',Path(self.cfg['normal_root'])/group/batch['id'])
                     results=materialize(local,target,self.cfg,self.root/(batch['id']+'-'+group+'-training.log'))
                     for variant,result in results.items():
                         if variant=='_bc_ignored':batch['bc_ignored_reason_rows']=result;self.save();continue
                         if variant.startswith('BC/'):
+                            receipt=prompt_receipt(result['local_path'],self.cfg['prompt_mode'],correction=True)
+                            if receipt is not None:batch.setdefault('training_prompts',{})[str(Path(variant)/group/batch['id'])]=receipt
                             from .bc_queue import enqueue
                             keys=enqueue(self,result['local_path'],group,batch['id'])
                             batch['bc_clip_keys']=sorted(set(batch.get('bc_clip_keys',[])+keys));self.save();continue
                         key=str(Path(variant)/group/batch['id'])
                         batch.setdefault('training_outputs',{})[key]=result.get('local_path',str(target/variant))
                         batch.setdefault('training_validation',{})[key]=result
+                        receipt=prompt_receipt(batch['training_outputs'][key],self.cfg['prompt_mode'])
+                        if receipt is not None:batch.setdefault('training_prompts',{})[key]=receipt
                     self.save()
             for relative,local in batch['outputs'].items():
                 for role,enabled,target,base in [

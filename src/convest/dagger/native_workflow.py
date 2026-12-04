@@ -164,6 +164,7 @@ def build(source,output,cfg,*,purposes,guard,progress,roi=None):
     plan=dict(purposes=purposes,image_mode=cfg['image_mode'],prompt_mode=cfg['prompt_mode'],
               follow_trim_s=cfg['follow_trim_s'],pre_takeover_s=cfg['pre_takeover_s'],
               fps=30,clean_idle=True,roi=roi or cfg['roi'])
+    if cfg.get('prompt_templates') is not None:plan['prompt_templates']=cfg['prompt_templates']
     if cfg['image_mode']=='four':
         from .resources import for_episode
         from .config import ROOT

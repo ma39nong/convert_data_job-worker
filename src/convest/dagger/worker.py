@@ -156,7 +156,7 @@ class Engine:
                 try:
                     write_package(source_path,target,card,purpose=purpose.lower(),cameras=cameras,
                        follow_trim_s=self.cfg['follow_trim_s'],pre_takeover_s=self.cfg['pre_takeover_s'],
-                       integrity_report=evidence,conformance_report=compliance,effective_annotation=enrichment,prompt_mode=self.cfg['prompt_mode'],
+                       integrity_report=evidence,conformance_report=compliance,effective_annotation=enrichment,prompt_mode=self.cfg['prompt_mode'],prompt_templates=self.cfg.get('prompt_templates'),
                        image_mode=self.cfg['image_mode'],roi=roi_settings,allowed_grades=converting(self.cfg))
                 except ValueError as error:
                     if any(word in str(error) for word in ('no eligible intervention','No eligible frames')):

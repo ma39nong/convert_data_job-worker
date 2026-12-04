@@ -10,7 +10,7 @@ from .native_loader import rgb_array
 from .native_workflow import verify_tree
 from .common import digest,write_json
 from .purpose_rules import signals,annotations,REASONS,OTHER
-from .stages import PROMPTS
+from .stages import templates
 
 PROFILE='reason-recap-v2'
 
@@ -67,10 +67,12 @@ def derive_v2(normal,output,purpose):
         return index
     stage=output.with_name('.'+output.name+'-'+uuid.uuid4().hex+'.partial');stage.mkdir(parents=True)
     info=json.loads((normal/'meta/info.json').read_text());tasks=[json.loads(x)['task'] for x in (normal/'meta/tasks.jsonl').read_text().splitlines()]
-    if PROMPTS['harvest'] not in tasks:tasks.append(PROMPTS['harvest'])
     writers={};records=[];totals={};ignored={}
     for e in map(json.loads,(normal/'meta/episodes.jsonl').read_text().splitlines()):
-        ei=e['episode_index'];c=rows(normal,ei,info);p=json.loads((normal/f'processing/episode_{ei:06d}.json').read_text());ctx=context(normal,p);source=ctx['episode'];uid=p['source_episode_uid'];n=len(c['action'])
+        ei=e['episode_index'];c=rows(normal,ei,info);p=json.loads((normal/f'processing/episode_{ei:06d}.json').read_text());ctx=context(normal,p);source=ctx['episode']
+        correction_prompt=templates(ctx.get('prompt_templates'))['harvest']
+        if purpose=='BC' and correction_prompt not in tasks:tasks.append(correction_prompt)
+        uid=p['source_episode_uid'];n=len(c['action'])
         sig=signals(c['source_timestamp_ns'],ctx['control'],source,p.get('pre_takeover_s',1.))
         for key,v in sig.items():c['dagger.'+key]=v
         registry=annotations(source)
@@ -126,7 +128,7 @@ def derive_v2(normal,output,purpose):
             out={k:v[start:end] for k,v in base_columns(c).items()}
             for key in MASK_KEYS:out[key]=c['bc.'+key.removeprefix('dagger.')][start:end]
             # This is the processing-side correction target, never a raw rewrite.
-            out['task_index']=np.full(end-start,tasks.index(PROMPTS['harvest']),np.int64)
+            out['task_index']=np.full(end-start,tasks.index(correction_prompt),np.int64)
             out['dagger.correction_subtask']=np.full(end-start,1,np.int8)
             correction=uid+':'+str(identifier);corrections.setdefault(reason,set()).add(correction)
             writer.add(out,cut_images(normal,ei,info,start,end,p['image_audit']),dict(source_episode_uid=uid,parent_episode_index=ei,parent_rows=list(range(start,end)),intervention_id=identifier,correction_uid=correction,reason_code=reason,raw_reason_code=r['raw'],quality_grade=r.get('quality_grade'),correction_subtask='harvest',original_task_indices=c['task_index'][start:end].tolist()))

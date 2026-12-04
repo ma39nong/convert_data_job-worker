@@ -21,9 +21,10 @@ test('layered mode exposes normal and purpose paths without speedup controls',()
  assert.doesNotMatch(html,/id="speedup_root"/);
  for(const id of ['training_fps','materialize_training','bc_root','recap_root'])assert.ok(html.includes('id="'+id+'"'));
  const nodes={};const get=id=>nodes[id]??=( {checked:id==='materialize_training',value:'',disabled:false,textContent:'',label:{hidden:false},closest(){return this.label;}} );
- const ctx={$:get,text:(n,v)=>n.textContent=v,nativeMode:()=>true};vm.createContext(ctx);
+ const ctx={$:get,text:(n,v)=>n.textContent=v,nativeMode:()=>true,renderPromptHelp:()=>{}};vm.createContext(ctx);
  vm.runInContext(src.slice(src.indexOf('function renderMode()'),src.indexOf('async function checkExportSetup()')),ctx);
- ctx.renderMode();assert.match(get('pipeline-hint').textContent,/完整normal/);
+ get('image_mode').value='three';ctx.renderMode();assert.equal(get('roi-settings').hidden,true);
+ get('image_mode').value='four';ctx.renderMode();assert.equal(get('roi-settings').hidden,false);assert.match(get('pipeline-hint').textContent,/完整normal/);
  assert.equal(get('bc_root').label.hidden,false);assert.equal(get('training_fps').disabled,false);
  get('materialize_training').checked=false;ctx.renderMode();assert.equal(get('bc_root').label.hidden,true);
  assert.doesNotMatch(html,/id="training-hint"/);

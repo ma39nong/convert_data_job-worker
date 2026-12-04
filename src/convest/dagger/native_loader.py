@@ -66,12 +66,12 @@ class NativeLoader:
         plan=getattr(self,'load_plan',{})
         if plan and purpose.upper() not in plan['purposes']:
             raise ValueError('该成品未选择此训练用途')
-        for key in ('fps','clean_idle','follow_trim_s','pre_takeover_s','prompt_mode'):
+        for key in ('fps','clean_idle','follow_trim_s','pre_takeover_s','prompt_mode','prompt_templates'):
             if key in plan:kwargs.setdefault(key,plan[key])
         if purpose != 'recap':
             return self._sample_episode(episode_index, purpose=purpose, **kwargs)
         uid = self.index['training_episodes'][episode_index]['source_episode_uid']
-        key = (uid, tuple(sorted(kwargs.items())))
+        key = (uid, json.dumps(kwargs,sort_keys=True))
         if key not in self._recap:
             children = [c for c in self.index['training_episodes'] if c['source_episode_uid'] == uid]
             values = {c['episode_index']: self._sample_episode(c['episode_index'], purpose=purpose, **kwargs)
@@ -89,7 +89,7 @@ class NativeLoader:
         return self._recap[key][episode_index]
 
     def _sample_episode(self, episode_index, *, purpose='bc', fps=30, clean_idle=True,
-                       follow_trim_s=.3, pre_takeover_s=1., latest_round=None, auto_weight=.3, prompt_mode='stage',clean_recording_edges=False):
+                       follow_trim_s=.3, pre_takeover_s=1., latest_round=None, auto_weight=.3, prompt_mode='stage',prompt_templates=None,clean_recording_edges=False):
         """Use the existing DAgger eligibility and freshness settings at load time."""
         child = self.index['training_episodes'][episode_index]
         uid = child['source_episode_uid']
@@ -164,7 +164,7 @@ class NativeLoader:
                     remaining = 0
                 remaining = remaining + 1 if mask[i, g] else 0
                 bounds[i, g] = min(bounds[i, g], remaining)
-        coarse = label_frames(timeline, contexts, info, prompt_mode=prompt_mode)
+        coarse = label_frames(timeline, contexts, info, prompt_mode=prompt_mode,prompt_templates=prompt_templates)
         columns = {'source_timestamp_ns': timeline,
                    'observation.state': np.concatenate(states, axis=1),
                    'action': np.concatenate(actions, axis=1),

@@ -12,7 +12,7 @@ from convest.dagger.worker import Engine
 from convest.dagger.config import defaults
 
 
-def fixture(root,uid='sample'):
+def fixture(root,uid='sample',prompt_templates=None):
  n=48;fps=10;timeline=np.arange(n,dtype=np.int64)*100_000_000+1_000_000_000
  reasons=['F01_early','F02_retry','F03_roll','F04_other'];owners=[];contexts=[];events=[]
  for i,t in enumerate(timeline):
@@ -33,7 +33,7 @@ def fixture(root,uid='sample'):
  # One intervention contains two physical pieces but must still count only once.
  c['bc.action_mask'][5]=False;c['bc.action_weight'][5]=0;c['bc.excluded'][5]=True
  w=DatasetWriter(root,fps,'normal',['original pickup'])
- w.add(c,(({'head':np.full((16,16,3),i*4,np.uint8)}, {}) for i in range(n)),dict(source_episode_uid=uid,parent_rows=list(range(n)),episode=info,control=control,pre_takeover_s=.2))
+ w.add(c,(({'head':np.full((16,16,3),i*4,np.uint8)}, {}) for i in range(n)),dict(source_episode_uid=uid,parent_rows=list(range(n)),episode=info,control=control,prompt_templates=prompt_templates,pre_takeover_s=.2))
  w.finish('native-parent');return timeline,control,info
 
 
@@ -188,3 +188,19 @@ def test_reason_threshold_combines_ab_without_losing_source_grade(tmp_path):
  tick(e);b=e.state['bc_queue']['batches'][0]
  assert len(e.state['bc_queue']['batches'])==1 and b['groups']==['A','B'] and len(b['clips'])==2
  assert Path(b['path']).parent.name=='F01_early'
+
+
+def test_custom_correction_instruction_reaches_actual_bc_package(tmp_path):
+ from convest.dagger.stages import templates
+ custom=templates();custom['harvest']='Pick the selected fruit'
+ normal=tmp_path/'normal';fixture(normal,prompt_templates=custom)
+ before=(normal/'checksums.sha256').read_bytes()
+ output=tmp_path/'BC';derive_v2(normal,output,'BC')
+ for reason in ['F01_early','F02_retry','F03_roll']:
+  package=output/reason
+  task_map={r['task_index']:r['task'] for r in map(json.loads,(package/'meta/tasks.jsonl').read_text().splitlines())}
+  for path in package.glob('data/**/*.parquet'):
+   rows=pq.read_table(path).to_pydict()
+   assert {task_map[i] for i in rows['task_index']}=={'Pick the selected fruit'}
+  assert verify(package)['status']=='PASSED'
+ assert (normal/'checksums.sha256').read_bytes()==before

@@ -91,7 +91,7 @@ def stored_statistics(columns):
 
 def write_package(episode, output, task_card, *, purpose, cameras, follow_trim_s=.3,
                   pre_takeover_s=1., latest_round=None, auto_weight=.3, numeric_only=False, integrity_report=None, conformance_report=None, effective_annotation=None,
-                  prompt_mode="stage", image_mode="three", roi=None, clean_idle=True, allowed_grades=('A','B')):
+                  prompt_mode="stage", prompt_templates=None, image_mode="three", roi=None, clean_idle=True, allowed_grades=('A','B')):
     """One input episode per immutable output package; never modifies raw MCAP."""
     import pyarrow as pa
     import pyarrow.parquet as pq
@@ -186,7 +186,7 @@ def write_package(episode, output, task_card, *, purpose, cameras, follow_trim_s
     count=len(timeline)
     # Preserve per-stage prompts; a single episode may contain five/seven tasks.
     from .stages import label_frames
-    coarse=label_frames(timeline,contexts,info,prompt_mode=prompt_mode)
+    coarse=label_frames(timeline,contexts,info,prompt_mode=prompt_mode,prompt_templates=prompt_templates)
     task_names=coarse['tasks'];task_ids=coarse['task_index']
     columns={'observation.state':np.concatenate(states,axis=1),'action':np.concatenate(actions,axis=1),
         'timestamp':(np.arange(count)/30).astype(np.float32),'frame_index':np.arange(count,dtype=np.int64),
@@ -263,7 +263,7 @@ def write_package(episode, output, task_card, *, purpose, cameras, follow_trim_s
             deleted_idle_seconds=trim_report['deleted_seconds'],fps=30,follow_trim_s=follow_trim_s,pre_takeover_s=pre_takeover_s,latest_round=latest_round,
             optional_auto_weight=auto_weight,source_type_mapping={'dagger':'hg_dagger','deployment':'eval'},
             group_order=list(GROUPS),group_dimensions=PART_SIZES,action_basis=info.get('action_semantics'),
-            cameras=cameras,image_mode=image_mode,prompt_mode=prompt_mode,numeric_only=numeric_only,source_episode=str(episode),
+            cameras=cameras,image_mode=image_mode,prompt_mode=prompt_mode,prompt_templates=prompt_templates,numeric_only=numeric_only,source_episode=str(episode),
             source_manifest_sha256=digest(episode/'manifest.json'),
             source_episode_sha256=digest(episode/'episode.json'),excluded=excluded,
             required_training_adapter='load_action_chunk; MUST use action_mask, action_weight and max_horizon',

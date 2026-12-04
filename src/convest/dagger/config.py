@@ -29,7 +29,7 @@ def defaults():
       normal_root=TRAIN+'/normal/full-block-more/dagger/dagger-data-early',
       speedup_root=TRAIN+'/speedup/full-block-more/dagger/dagger-data-early',
       training_fps=30,materialize_training=True,bc_root=TRAIN+'/BC/full-block-more/dagger/dagger-data-early',recap_root=TRAIN+'/RECAP/full-block-more/dagger/dagger-data-early',
-      purpose_layout='reason-recap-v2',bc_batch_size=20,batch_size=20,purposes=['BC','RECAP'],image_mode='three',prompt_mode='stage',
+      purpose_layout='reason-recap-v2',bc_batch_size=20,batch_size=20,purposes=['BC','RECAP'],image_mode='three',prompt_mode='stage',prompt_templates=None,
       upload_raw=True,upload_202=True,upload_28=True,follow_trim_s=.3,pre_takeover_s=1.,
       poll_seconds=3,stable_seconds=5,enrich_missing=False,round=1,scenario_tag='ID',operator_id='',
       success_criteria='',max_duration_s=120,
@@ -45,6 +45,7 @@ def validate(value):
     if isinstance(value,dict):
         value={**value}
         value.setdefault('group_policies',None)
+        value.setdefault('prompt_templates',None)
         value.setdefault('purpose_layout','legacy-v1');value.setdefault('bc_batch_size',value.get('batch_size',20))
         value.setdefault('training_fps',30);value.setdefault('materialize_training',False)
         for name in ('bc_root','recap_root'):value.setdefault(name,defaults()[name])
@@ -84,6 +85,8 @@ def validate(value):
     if not isinstance(cfg['operator_id'],str) or not isinstance(cfg['success_criteria'],str):raise ValueError('任务说明无效')
     if cfg['enrich_missing'] and (not cfg['success_criteria'].strip() or not isinstance(cfg['max_duration_s'],(float,int)) or isinstance(cfg['max_duration_s'],bool) or not math.isfinite(cfg['max_duration_s']) or cfg['max_duration_s']<=0):
         raise ValueError('补齐标注前请选择本批次任务，并确认任务超时时长')
+    from .stages import templates
+    if cfg['prompt_templates'] is not None:cfg['prompt_templates']=templates(cfg['prompt_templates'])
     roi=cfg['roi']
     if not isinstance(roi,dict) or set(roi)!=set(defaults()['roi']):raise ValueError('ROI 设置无效')
     for name in ('locator','norm_stats','python'):
@@ -94,7 +97,7 @@ def validate(value):
 
 def identity(cfg):
     # The batch size can change prospectively without reconverting old episodes.
-    settings={k:v for k,v in cfg.items() if k not in ('batch_size','bc_batch_size','poll_seconds','stable_seconds') and not (k=='group_policies' and v is None)}
+    settings={k:v for k,v in cfg.items() if k not in ('batch_size','bc_batch_size','poll_seconds','stable_seconds') and not (k in ('group_policies','prompt_templates') and v is None)}
     norm=Path(cfg['roi']['norm_stats']) if cfg['roi']['norm_stats'] else None
     return digest(dict(settings=settings,recipe=recipe(),norm_stats_sha256=file_digest(norm) if cfg['image_mode']=='four' and norm and norm.is_file() else None))[:20]
 

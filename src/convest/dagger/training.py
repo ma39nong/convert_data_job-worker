@@ -187,7 +187,7 @@ def build_normal(source,output,fps,*,clean_recording_edges=False):
                 for key in MASK_KEYS:cols[purpose+'.'+key.removeprefix('dagger.')]=c[key]
             from .stages import label_frames
             uid=child['source_episode_uid'];control=json.loads((loader.root/f'processing/{uid}/dagger_control.json').read_text())
-            labels=label_frames(cols['source_timestamp_ns'],control['contexts'],loader.lineage[uid]['episode'],prompt_mode=loader.load_plan['prompt_mode'])
+            labels=label_frames(cols['source_timestamp_ns'],control['contexts'],loader.lineage[uid]['episode'],prompt_mode=loader.load_plan['prompt_mode'],prompt_templates=loader.load_plan.get('prompt_templates'))
             local_tasks=labels['tasks']
             for t in local_tasks:
                 if t not in tasks:tasks.append(t)
@@ -200,7 +200,7 @@ def build_normal(source,output,fps,*,clean_recording_edges=False):
             sig=signals(cols['source_timestamp_ns'],control,loader.lineage[uid]['episode'],loader.load_plan.get('pre_takeover_s',1.))
             for key,value in sig.items():cols['dagger.'+key]=value
             context_ref=f'processing/sources/{uid}.json'
-            write_json(stage/context_ref,dict(episode=loader.lineage[uid]['episode'],control=control))
+            write_json(stage/context_ref,dict(episode=loader.lineage[uid]['episode'],control=control,prompt_templates=loader.load_plan.get('prompt_templates')))
             valid=cols.pop('dagger.normal_available')
             for start,end in ranges(cols,valid,fps):
                 sub={k:v[start:end] for k,v in cols.items()};rows=list(range(start,end))

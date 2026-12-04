@@ -18,8 +18,10 @@ def annotations(info):
     return {int(r['intervention_id']):dict(raw=r.get('failure_code'),code=reason_code(r.get('failure_code'))) for r in dagger.get('segments',[]) if isinstance(r,dict) and type(r.get('intervention_id')) is int}
 
 
-def signals(timeline,control,info,pre_takeover_s):
+def signals(timeline,control,info,pre_takeover_s,reason_stage_map=None):
     """Keep unknown separate from negative; never promote operator mistakes."""
+    from .annotation_policy import reason_mapping,reason_id
+    mapping=reason_mapping(reason_stage_map);accepted={k for k,v in mapping.items() if v is not None}
     times=np.asarray(timeline,np.int64);owners=control['ownership'];contexts=control['contexts'];events=control['events']
     oi=np.searchsorted([t for t,_ in owners],times,side='right')-1
     ci=np.searchsorted([t for t,_ in contexts],times,side='right')-1
@@ -27,17 +29,17 @@ def signals(timeline,control,info,pre_takeover_s):
     context=[contexts[max(i,0)][1] for i in ci]
     ids=np.asarray([c.get('intervention_id') if type(c.get('intervention_id')) is int else -1 for c in context],np.int64)
     human=ownership==2;policy=ownership==1
-    registry=annotations(info);code_ids={c:i+1 for i,c in enumerate((*REASONS,OTHER))}
+    registry=annotations(info);code_ids={c:reason_id(c) for c in set(mapping)|{r.get('code') for r in registry.values()}}
     reasons=np.asarray([code_ids.get(registry.get(int(i),{}).get('code'),0) for i in ids],np.int8)
     feedback=np.zeros((len(times),4),np.int8);known=np.zeros_like(feedback,bool)
     for identifier,r in registry.items():
-        if r['code'] not in REASONS:continue
+        if r['code'] not in accepted:continue
         positive=(ids==identifier)[:,None]&human
         feedback[positive]=1;known[positive]=True
     for stamp,event in events:
         if event.get('event_type',event.get('event'))!='human_start':continue
         r=registry.get(event.get('intervention_id'),{})
-        if r.get('code') not in REASONS:continue
+        if r.get('code') not in accepted:continue
         window=(times>=stamp-round(pre_takeover_s*1e9))&(times<stamp)
         # The error was observed on the side actually taken over.
         sides=event.get('sides',[]);parts=np.asarray([s in sides for s in ('left','left','right','right')])

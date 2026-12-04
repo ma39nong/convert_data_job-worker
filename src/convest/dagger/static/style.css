@@ -8,3 +8,5 @@
 [hidden] { display:none !important; }
 
 .category-settings-table{table-layout:fixed;margin-top:12px}.category-settings-table th,.category-settings-table td{text-align:center;padding:8px 3px;font-size:11px;max-width:none}.category-settings-table th:first-child{width:34px}.category-settings-table input[type=checkbox]{margin:0;vertical-align:middle}
+
+#prompt-picker{max-width:480px}

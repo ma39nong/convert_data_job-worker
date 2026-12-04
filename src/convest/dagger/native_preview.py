@@ -12,6 +12,8 @@ def dataset(root):
 
 
 def preview(root):
+    bundle=Path(root);plan_file=bundle/'load_plan.json'
+    plan=json.loads(plan_file.read_text()) if plan_file.is_file() else {}
     root=dataset(root);info=json.loads((root/'meta/info.json').read_text())
     index=json.loads((root/'meta/platform_index.json').read_text())
     lineage={r['source_episode_uid']:r for r in json.loads((root/'processing/source_lineage.json').read_text())}
@@ -23,7 +25,7 @@ def preview(root):
         stamps=stamps[stamps>=contexts[0][0]] if contexts else np.array([],np.int64)
         segments=[]
         if len(stamps):
-            document=label_frames(stamps,contexts,episode)['document']
+            document=label_frames(stamps,contexts,episode,prompt_mode=plan.get('prompt_mode','goal'),prompt_templates=plan.get('prompt_templates'),reason_stage_map=plan.get('reason_stage_map'))['document']
             for segment in document['segments']:
                 a,b=segment['start_frame'],segment['end_frame']
                 segment['start_seconds']=(int(stamps[a])-s['capture_origin_ns'])/1e9

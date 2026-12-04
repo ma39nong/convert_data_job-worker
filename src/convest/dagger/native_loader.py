@@ -66,7 +66,7 @@ class NativeLoader:
         plan=getattr(self,'load_plan',{})
         if plan and purpose.upper() not in plan['purposes']:
             raise ValueError('该成品未选择此训练用途')
-        for key in ('fps','clean_idle','follow_trim_s','pre_takeover_s','prompt_mode','prompt_templates'):
+        for key in ('fps','clean_idle','follow_trim_s','pre_takeover_s','prompt_mode','prompt_templates','reason_stage_map'):
             if key in plan:kwargs.setdefault(key,plan[key])
         if purpose != 'recap':
             return self._sample_episode(episode_index, purpose=purpose, **kwargs)
@@ -89,7 +89,7 @@ class NativeLoader:
         return self._recap[key][episode_index]
 
     def _sample_episode(self, episode_index, *, purpose='bc', fps=30, clean_idle=True,
-                       follow_trim_s=.3, pre_takeover_s=1., latest_round=None, auto_weight=.3, prompt_mode='stage',prompt_templates=None,clean_recording_edges=False):
+                       follow_trim_s=.3, pre_takeover_s=1., latest_round=None, auto_weight=.3, prompt_mode='stage',prompt_templates=None,reason_stage_map=None,clean_recording_edges=False):
         """Use the existing DAgger eligibility and freshness settings at load time."""
         child = self.index['training_episodes'][episode_index]
         uid = child['source_episode_uid']
@@ -164,7 +164,7 @@ class NativeLoader:
                     remaining = 0
                 remaining = remaining + 1 if mask[i, g] else 0
                 bounds[i, g] = min(bounds[i, g], remaining)
-        coarse = label_frames(timeline, contexts, info, prompt_mode=prompt_mode,prompt_templates=prompt_templates)
+        coarse = label_frames(timeline, contexts, info, prompt_mode=prompt_mode,prompt_templates=prompt_templates,reason_stage_map=reason_stage_map)
         columns = {'source_timestamp_ns': timeline,
                    'observation.state': np.concatenate(states, axis=1),
                    'action': np.concatenate(actions, axis=1),
@@ -175,6 +175,7 @@ class NativeLoader:
                    'dagger.normal_available': images_available & np.all(state_valid,axis=0) & np.all(action_valid,axis=0),
                    'task_index': np.asarray(coarse['task_index'], np.int64),
                    'coarse_stage_index': coarse['coarse_stage_index']}
+        for key in ('training_stage_id','training_stage_known','prompt_source'):columns['dagger.'+key]=coarse[key]
         if purpose == 'recap':
             eligible = mask.any(axis=1)
             columns['dagger.steps_to_end'] = np.cumsum(eligible[::-1])[::-1] - eligible

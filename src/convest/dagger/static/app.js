@@ -45,56 +45,90 @@ document.querySelectorAll('[data-check-server]').forEach(b=>{
  }));b.onclick=()=>checkServer(key);
 });
 const defaultPrompts={goal:'Harvest all tomatoes into the left basket and return stem to right plate',pickup:'Right hand grasps and lifts the truss to the center',harvest:'Left hand picks tomatoes into left basket while right hand holds truss',adjust:'Right hand adjusts tomato truss position and orientation at the center',return:'Right hand returns the held object to the right plate'};
+const defaultReasonMap={F01_early:'harvest',F02_retry:'harvest',F03_roll:'harvest',F04_other:null};
 function renderPromptPresets(preferred=$('prompt-preset').value){
  const select=$('prompt-preset'),effective=cfg.prompt_templates||defaultPrompts;
- const equal=value=>Object.keys(defaultPrompts).every(k=>value[k]===effective[k]);
+ const activeMap=cfg.reason_stage_map||defaultReasonMap;
+ const equal=(value,mapping=defaultReasonMap)=>Object.keys(defaultPrompts).every(k=>value[k]===effective[k])&&JSON.stringify(Object.entries(mapping).sort())===JSON.stringify(Object.entries(activeMap).sort());
  const option=(value,label)=>{const o=document.createElement('option');o.value=value;text(o,label);return o;};
- select.replaceChildren(option('tomato','番茄采摘（内置）'));
+ select.replaceChildren(option('tomato','番茄采摘'));
  const preferredValues=preferred?.startsWith('saved:')?cfg.prompt_presets?.[preferred.slice(6)]:null;
- let selected=preferredValues&&equal(preferredValues)?preferred:equal(defaultPrompts)?'tomato':null;
+ let selected=preferredValues&&equal(preferredValues,cfg.reason_presets?.[preferred.slice(6)]||defaultReasonMap)?preferred:equal(defaultPrompts)?'tomato':null;
  for(const [name,values] of Object.entries(cfg.prompt_presets||{})){
   const value='saved:'+name;select.append(option(value,name));
-  if(selected===null&&equal(values))selected=value;
+  if(selected===null&&equal(values,cfg.reason_presets?.[name]||defaultReasonMap))selected=value;
  }
  if(selected===null){select.append(option('custom','自定义（当前）'));selected='custom';}
  select.value=selected;
 }
-$('prompt-preset').onchange=()=>{
+function applyPromptPreset(){
  const selected=$('prompt-preset').value;
  if(selected==='custom')return;
  const values=selected==='tomato'?defaultPrompts:cfg.prompt_presets[selected.slice(6)];
- cfg.prompt_templates=structuredClone(values);dirty=true;renderPromptPresets();
+ cfg.prompt_templates=structuredClone(values);cfg.reason_stage_map=structuredClone(selected==='tomato'?defaultReasonMap:cfg.reason_presets?.[selected.slice(6)]||defaultReasonMap);dirty=true;renderPromptPresets();
  notice('任务预设已切换，请点击“保存设置”。沿用采集时指令模式仍使用原记录。');
-};
+}
+$('open-prompt-presets').onclick=()=>{renderPromptPresets();$('prompt-picker').showModal();};
+$('use-prompt-preset').onclick=()=>{applyPromptPreset();$('prompt-picker').close();};
+$('cancel-prompt-picker').onclick=()=>{$('prompt-picker').close();renderPromptPresets();};
 function editorPrompts(){
- const values=Object.fromEntries(Object.keys(defaultPrompts).map(k=>[k,$('prompt-text-'+k).value.trim()]));
+ const values=Object.fromEntries(Object.keys(defaultPrompts).map(k=>[k,$('prompt_mode').value==='goal'&&k!=='goal'?(cfg.prompt_templates||defaultPrompts)[k]:$('prompt-text-'+k).value.trim()]));
  if(Object.values(values).some(v=>!v)){text($('prompt-editor-error'),'请填写整任务及各阶段的指令。');return null;}
  return values;
 }
 $('save-prompt-preset').onclick=()=>{
- const values=editorPrompts(),name=$('prompt-preset-name').value.trim();if(!values)return;
+ const values=editorPrompts(),mapping=editorReasonMap(),name=$('prompt-preset-name').value.trim();if(!values||!mapping)return;
  if(!name||name==='番茄采摘'){text($('prompt-editor-error'),'请给自己的预设命名；“番茄采摘”为内置预设。');return;}
  cfg.prompt_presets={...(cfg.prompt_presets||{}),[name]:structuredClone(values)};
+ cfg.reason_presets={...(cfg.reason_presets||{}),[name]:structuredClone(mapping)};cfg.reason_stage_map=mapping;
  cfg.prompt_templates=values;dirty=true;renderPromptPresets('saved:'+name);$('prompt-editor').close();
  notice('预设“'+name+'”已应用，请点击“保存设置”。同名预设会更新。');
 };
 function renderPromptHelp(){
- const source={recorded:'沿用采集时的指令：从录制包自动读取，无需填写。',stage:'按粗阶段使用训练指令：沿用当前任务已保存的选择，可展开修改。',goal:'整条使用任务指令：沿用当前任务已保存的选择，可展开修改。'};
+ const source={recorded:'沿用采集时的指令（未复核）：保留当时模型收到的文字，可能包含阶段误判。',reason:'按接管原因配置训练目标；未映射区间使用整任务指令，阶段保留未知。',stage:'历史模式：按采集阶段匹配指令，采集阶段未经人工复核。',goal:'整条使用任务指令，不要求阶段标注，也不补造阶段标签。'};
  text($('prompt-summary'),source[$('prompt_mode').value]);
- text($('prompt-help'),$('prompt_mode').value==='recorded'?'自动读取采集运行时记录的模型指令，无需再填；不是F01～F04接管原因。':'可点“编辑训练指令”修改整任务或各阶段文本，保存后复用；阶段仍来自实际控制记录。');
+ text($('prompt-help'),'采集记录、接管原因和训练标注分别保留。只有需要修改目标时才编辑设置。');
 }
 $('prompt_mode').addEventListener('change',renderPromptHelp);
 $('edit-prompts').onclick=()=>{
  const values=cfg.prompt_templates||defaultPrompts;
  for(const key of Object.keys(defaultPrompts))$('prompt-text-'+key).value=values[key];
  const selected=$('prompt-preset').value;$('prompt-preset-name').value=selected.startsWith('saved:')?selected.slice(6):'';
+ renderReasonEditor();
  text($('prompt-editor-error'),'');$('prompt-editor').showModal();
 };
 $('cancel-prompts').onclick=()=>$('prompt-editor').close();
 $('apply-prompts').onclick=()=>{
- const values=editorPrompts();if(!values)return;
- cfg.prompt_templates=values;dirty=true;renderPromptPresets();$('prompt-editor').close();notice('训练指令已应用，请点击“保存设置”。');
+ const values=editorPrompts(),mapping=editorReasonMap();if(!values||!mapping)return;
+ cfg.reason_stage_map=mapping;cfg.prompt_templates=values;dirty=true;renderPromptPresets();$('prompt-editor').close();notice('训练指令已应用，请点击“保存设置”。');
 };
+function addReasonRow(code='',stage='harvest'){
+ const row=document.createElement('tr'),name=document.createElement('input'),select=document.createElement('select');
+ name.value=code;name.placeholder='例如 F05_offset';name.readOnly=code==='F04_other';name.dataset.reasonCode='true';
+ select.dataset.reasonStage='true';
+ for(const [value,label] of [['','不训练'],['harvest','采摘（harvest）'],['pickup','拿起（pickup）'],['adjust','调整（adjust）'],['return','放回（return）']]){
+  const option=document.createElement('option');option.value=value;text(option,label);select.append(option);
+ }
+ select.value=stage||'';select.disabled=code==='F04_other';
+ for(const node of [name,select]){const td=document.createElement('td');td.append(node);row.append(td);}
+ $('reason-stage-rows').append(row);
+}
+function renderReasonEditor(){
+ const goal=$('prompt_mode').value==='goal';$('stage-prompt-fields').hidden=goal;
+ text($('prompt-editor-help'),goal?'整条数据及BC片段只使用整任务指令；阶段可以缺失，不会补造标签。':'修改训练文本和接管原因映射。采集时的阶段与Prompt原样保留；F04只留记录，不训练。');
+ $('reason-stage-rows').replaceChildren();for(const [code,stage] of Object.entries(cfg.reason_stage_map||defaultReasonMap))addReasonRow(code,stage);
+}
+function editorReasonMap(){
+ if($('prompt_mode').value==='goal')return structuredClone(cfg.reason_stage_map||defaultReasonMap);
+ const result={};
+ for(const row of $('reason-stage-rows').querySelectorAll('tr')){
+  const code=row.querySelector('[data-reason-code]').value.trim(),stage=row.querySelector('[data-reason-stage]').value||null;
+  if(!/^F(?!00)[0-9]{2}_[A-Za-z0-9_]+$/.test(code)||Object.keys(result).some(k=>k.slice(1,3)===code.slice(1,3))){text($('prompt-editor-error'),'原因编码须与采集记录一致且编号不重复，例如 F01_early。');return null;}
+  result[code]=code==='F04_other'?null:stage;
+ }
+ result.F04_other=null;return result;
+}
+$('add-reason-row').onclick=()=>addReasonRow();
 function nativeMode(){return (cfg?.output_profile||'native_indexed_v2')==='native_indexed_v2';}
 function renderMode(){$('roi-settings').hidden=$('image_mode').value!=='four';renderPromptHelp();const n=nativeMode(),layered=n&&$('materialize_training').checked;text($('pipeline-hint'),layered?'原包核验 → 原生母本到202 → 完整normal → 按原因封包BC / 完整RECAP到28':n?'录制端核验 → 原生转换 → 视频与编码核验 → 成品完整核验 → 封批与按设置上传':'清洗 → 30Hz转换 → BC / RECAP分批 → 按设置上传');text($('layout-hint'),layered?'先保存完整normal；BC按接管原因提取并独立封包，RECAP保留完整过程及正负信号。F04不参与训练。':n?'A/B逐条转换并核验，攒够条数后收集为批次，也可提前封批。BC/RECAP共用原生底层数据，清洗、30Hz、Prompt和ROI在加载时应用。':'BC、RECAP与A/B分开存放；转换时清洗并生成30Hz视频，不做speedup。');$('training_fps').disabled=!layered;for(const k of ['bc_root','recap_root'])$(k).closest('label').hidden=!layered;}
 async function checkExportSetup(){renderMode();if(nativeMode()){$('prepare-roi').hidden=true;roiReady=true;text($('export-readiness'),$('materialize_training').checked?($('image_mode').value==='four'?'母本保存三路原生视频；normal按所选频率保存图像，四路模式实际生成ROI。':'母本与normal均使用三路RGB，不生成ROI。'):'三路原生视频完整保存；四路在训练加载时生成ROI。');$('export-readiness').className='hint success';if(last)render(last);return;}const four=$('image_mode').value==='four';$('prepare-roi').hidden=!four;if(!four){$('export-readiness').className='hint success';text($('export-readiness'),'三路已准备好：使用现有三路视频，下面的高级参数无需填写。');roiReady=true;if(last)render(last);return;}if(roiChecking)return;roiChecking=true;roiReady=false;$('start').disabled=true;$('prepare-roi').disabled=true;text($('export-readiness'),'正在检查已配置的四路资源…');try{const requested=read(cfg).roi;const result=await api('prepare-roi',{roi:requested});if(JSON.stringify(read(cfg).roi)!==JSON.stringify(requested)){roiReady=false;text($('export-readiness'),'高级配置已修改，请重新检查。');return;}roiReady=result.ready;text($('export-readiness'),result.message);$('export-readiness').className=result.ready?'hint success':'hint error';}catch(e){text($('export-readiness'),'四路配置检查失败：'+e.message);roiReady=false;}finally{roiChecking=false;$('prepare-roi').disabled=false;if(last)render(last);}}

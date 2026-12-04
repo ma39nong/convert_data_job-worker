@@ -62,10 +62,11 @@ test('category matrix locks C and upload/delete dependency without touching conv
 test('prompt controls are optional and the visible summary follows saved source',()=>{
  const html=fs.readFileSync('src/convest/dagger/static/index.html','utf8');
  const section=html.match(/<details id="training-prompt-settings">([\s\S]*?)<\/details>/)[1];
- for(const id of ['prompt_mode','prompt-preset','edit-prompts'])assert.ok(section.includes('id="'+id+'"'));
+ for(const id of ['prompt_mode','open-prompt-presets','edit-prompts'])assert.ok(section.includes('id="'+id+'"'));
+ assert.ok(!section.includes('id="prompt-preset"'));
  const nodes={},get=id=>nodes[id]??={value:'',textContent:''};
  const ctx={$:get,text:(n,v)=>n.textContent=v};vm.createContext(ctx);
  vm.runInContext(src.slice(src.indexOf('function renderPromptHelp()'),src.indexOf("$('prompt_mode').addEventListener")),ctx);
- get('prompt_mode').value='recorded';ctx.renderPromptHelp();assert.match(get('prompt-summary').textContent,/自动读取，无需填写/);
- get('prompt_mode').value='stage';ctx.renderPromptHelp();assert.match(get('prompt-summary').textContent,/已保存的选择/);
+ get('prompt_mode').value='recorded';ctx.renderPromptHelp();assert.match(get('prompt-summary').textContent,/未复核/);
+ get('prompt_mode').value='stage';ctx.renderPromptHelp();assert.match(get('prompt-summary').textContent,/未经人工复核/);
 });

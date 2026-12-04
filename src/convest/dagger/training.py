@@ -114,10 +114,10 @@ class DatasetWriter:
         if getattr(self,'selection_profile',None):info['selection_profile']=self.selection_profile
         write_json(self.root/'meta/info.json',info);lines(self.root/'meta/episodes.jsonl',self.episodes);lines(self.root/'meta/tasks.jsonl',[dict(task_index=i,task=t) for i,t in enumerate(self.tasks)])
         lines(self.root/'meta/episodes_stats.jsonl',self.stats);write_json(self.root/'meta/stats.json',aggregate_stats(self.stats) if self.stats else {})
-        write_json(self.root/'meta/platform_protocol.json',dict(profile='dagger_aligned_v1',variant=self.variant,action_basis='absolute_joint_position',body_parts=[7,22,7,22],action_mask='per_dimension; required for BC/RECAP',action_horizon='clamp to dagger.max_horizon per body part and physical episode end',normalization_stats='meta/dagger_masked_stats.json' if self.variant!='normal' else 'meta/stats.json',source_timestamps='original capture nanoseconds; normal row mapping in processing/episode_*.json'))
+        write_json(self.root/'meta/platform_protocol.json',dict(profile='dagger_aligned_v1',variant=self.variant,action_basis='absolute_joint_position',body_parts=[7,22,7,22],action_mask='per_dimension; required for BC/RECAP',action_horizon='clamp to dagger.max_horizon per body part and physical episode end',normalization_stats='meta/dagger_masked_stats.json' if self.variant!='normal' else 'meta/stats.json',source_timestamps='original capture nanoseconds; normal row mapping in processing/episode_*.json',training_stage_id={0:'unknown',1:'harvest',2:'pickup',3:'adjust',4:'return'},training_stage_known='configured operator-reason target exists; not independent physical-stage verification',prompt_source={0:'recorded_unreviewed',1:'operator_reason_mapping',2:'task_goal',3:'legacy_recorded_stage_unreviewed'}))
         if getattr(self,'selection_profile',None)=='reason-recap-v2':
             protocol=json.loads((self.root/'meta/platform_protocol.json').read_text())
-            protocol.update(selection_profile='reason-recap-v2',reason_codes=['F01_early','F02_retry','F03_roll','F04_other'],correction_subtask={0:'none',1:'harvest'},feedback={'values':{'-1':'operator annotated pre-takeover negative','0':'unknown/unlabelled, not negative','1':'accepted human correction'},'known_mask':'dagger.feedback_known','shape':'N x 4 body parts','advantage':'not provided; critic required'},F04='labels retained; not used for actor or critic training',recap_reward_type={0:'step cost -1',1:'terminal success 0',2:'terminal failure, explicit C_fail required',3:'unknown outcome'},recap_clock='complete cleaned normal; one terminal per source recording, not per physical piece')
+            protocol.update(selection_profile='reason-recap-v2',reason_codes=getattr(self,'reason_codes',['F01_early','F02_retry','F03_roll','F04_other']),correction_subtask={0:'none',1:'harvest',2:'pickup',3:'adjust',4:'return'},training_stage_id={0:'unknown',1:'harvest',2:'pickup',3:'adjust',4:'return'},prompt_source={0:'recorded_unreviewed',1:'operator_reason_mapping',2:'task_goal',3:'legacy_recorded_stage_unreviewed'},feedback={'values':{'-1':'operator annotated pre-takeover negative','0':'unknown/unlabelled, not negative','1':'accepted human correction'},'known_mask':'dagger.feedback_known','shape':'N x 4 body parts','advantage':'not provided; critic required'},F04='labels retained; not used for actor or critic training',recap_reward_type={0:'step cost -1',1:'terminal success 0',2:'terminal failure, explicit C_fail required',3:'unknown outcome'},recap_clock='complete cleaned normal; one terminal per source recording, not per physical piece')
             write_json(self.root/'meta/platform_protocol.json',protocol)
         if self.variant!='normal':
             write_json(self.root/'meta/dagger_masked_stats.json',aggregate_stats(self.masked_stats) if self.masked_stats else {})
@@ -187,7 +187,8 @@ def build_normal(source,output,fps,*,clean_recording_edges=False):
                 for key in MASK_KEYS:cols[purpose+'.'+key.removeprefix('dagger.')]=c[key]
             from .stages import label_frames
             uid=child['source_episode_uid'];control=json.loads((loader.root/f'processing/{uid}/dagger_control.json').read_text())
-            labels=label_frames(cols['source_timestamp_ns'],control['contexts'],loader.lineage[uid]['episode'],prompt_mode=loader.load_plan['prompt_mode'],prompt_templates=loader.load_plan.get('prompt_templates'))
+            labels=label_frames(cols['source_timestamp_ns'],control['contexts'],loader.lineage[uid]['episode'],prompt_mode=loader.load_plan['prompt_mode'],prompt_templates=loader.load_plan.get('prompt_templates'),reason_stage_map=loader.load_plan.get('reason_stage_map'))
+            for k in ('training_stage_id','training_stage_known','prompt_source'):cols['dagger.'+k]=labels[k]
             local_tasks=labels['tasks']
             for t in local_tasks:
                 if t not in tasks:tasks.append(t)
@@ -197,10 +198,10 @@ def build_normal(source,output,fps,*,clean_recording_edges=False):
             tokens=[json.dumps([c.get('stage'),c.get('generation'),c.get('intervention_id')],sort_keys=True) for _,c in control['contexts']]
             registry=list(dict.fromkeys(tokens));cols['dagger.boundary']=np.asarray([registry.index(tokens[i]) for i in indices],np.int64)
             from .purpose_rules import signals
-            sig=signals(cols['source_timestamp_ns'],control,loader.lineage[uid]['episode'],loader.load_plan.get('pre_takeover_s',1.))
+            sig=signals(cols['source_timestamp_ns'],control,loader.lineage[uid]['episode'],loader.load_plan.get('pre_takeover_s',1.),loader.load_plan.get('reason_stage_map'))
             for key,value in sig.items():cols['dagger.'+key]=value
             context_ref=f'processing/sources/{uid}.json'
-            write_json(stage/context_ref,dict(episode=loader.lineage[uid]['episode'],control=control,prompt_templates=loader.load_plan.get('prompt_templates')))
+            write_json(stage/context_ref,dict(episode=loader.lineage[uid]['episode'],control=control,prompt_mode=loader.load_plan['prompt_mode'],prompt_templates=loader.load_plan.get('prompt_templates'),reason_stage_map=loader.load_plan.get('reason_stage_map')))
             valid=cols.pop('dagger.normal_available')
             for start,end in ranges(cols,valid,fps):
                 sub={k:v[start:end] for k,v in cols.items()};rows=list(range(start,end))

@@ -42,6 +42,7 @@ def pack(clips,output):
             for task in local:
                 if task not in tasks:tasks.append(task)
             if writer is None:writer=DatasetWriter(stage,info['fps'],'BC',tasks);writer.selection_profile=PROFILE
+            writer.reason_codes=sorted(set(getattr(writer,'reason_codes',[]))|set(json.loads((root/'meta/platform_protocol.json').read_text()).get('reason_codes',[])))
             if writer.fps!=info['fps']:raise ValueError('BC pack cannot mix rates')
             ei=piece['episode_index'];c=rows(root,ei,info);p=json.loads((root/f'processing/episode_{ei:06d}.json').read_text());c['task_index']=np.asarray([tasks.index(local[int(i)]) for i in c['task_index']],np.int64)
             n=len(c['action']);writer.add(c,iter([(dict(),a) for a in p['image_audit']]),{**p,'quality_grade':clip['group'],'staging_parent':str(root),'staging_episode_index':ei},video_sources=videos(root,ei,info))

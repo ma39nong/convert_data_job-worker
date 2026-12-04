@@ -35,8 +35,8 @@ def prompt_receipt(root, mode, *, correction=False):
         if not episodes.is_file():return None
         tasks=list(dict.fromkeys(task for line in episodes.read_text().splitlines()
                                 for task in json.loads(line).get('tasks',[])))
-        source='纠偏目标（harvest）' if correction else {
-            'recorded':'采集时的实际指令','stage':'按粗阶段配置的训练指令',
+        source='接管原因对应的纠偏目标' if correction and mode!='goal' else {
+            'recorded':'采集时的实际指令','stage':'采集阶段匹配指令（历史、未复核）','reason':'接管原因映射（未映射区间使用整任务指令）',
             'goal':'整任务训练指令'}.get(mode,'未登记')
         return dict(source=source,tasks=tasks)
     except (OSError,ValueError,TypeError):return None
@@ -115,7 +115,7 @@ class Engine:
                             business_validation='NOT_APPLICABLE')
             else:
                 card,enrichment=source.annotation(source_path,self.cfg)
-                report=inspect(source_path,card,effective_annotation=enrichment,allowed_grades=converting(self.cfg))
+                report=inspect(source_path,card,effective_annotation=enrichment,allowed_grades=converting(self.cfg),require_stage=self.cfg['prompt_mode']=='stage')
             evidence=integrity_evidence(source_path,checked)
             compliance=recorder_evidence(source_path,self.root.parent.parent)
             report.update(source_integrity=evidence,format_certification=compliance,output_profile=profile)
@@ -170,7 +170,7 @@ class Engine:
                 try:
                     write_package(source_path,target,card,purpose=purpose.lower(),cameras=cameras,
                        follow_trim_s=self.cfg['follow_trim_s'],pre_takeover_s=self.cfg['pre_takeover_s'],
-                       integrity_report=evidence,conformance_report=compliance,effective_annotation=enrichment,prompt_mode=self.cfg['prompt_mode'],prompt_templates=self.cfg.get('prompt_templates'),
+                       integrity_report=evidence,conformance_report=compliance,effective_annotation=enrichment,prompt_mode=self.cfg['prompt_mode'],prompt_templates=self.cfg.get('prompt_templates'),reason_stage_map=self.cfg.get('reason_stage_map'),
                        image_mode=self.cfg['image_mode'],roi=roi_settings,allowed_grades=converting(self.cfg))
                 except ValueError as error:
                     if any(word in str(error) for word in ('no eligible intervention','No eligible frames')):

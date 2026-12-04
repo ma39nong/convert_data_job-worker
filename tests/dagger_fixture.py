@@ -32,7 +32,7 @@ def seal(path):
     files.append(path/'manifest.json');(path/'checksums.sha256').write_text(''.join(digest(p)+'  '+p.relative_to(path).as_posix()+'\n' for p in files))
 
 
-def episode(root,grade='A',name='episode0',*,interventions=5,result='success',missing=False,arm_idle=None):
+def episode(root,grade='A',name='episode0',*,interventions=5,result='success',missing=False,arm_idle=None,record_labels=True):
     root=Path(root);path=root/grade/name;path.mkdir(parents=True)
     origin=1_700_000_000_000_000_000;frames=100*interventions+50
     store=get_typestore(Stores.ROS2_HUMBLE);store.register(get_types_from_msg(VIDEO_DEF,VIDEO));types=store.types
@@ -64,7 +64,8 @@ def episode(root,grade='A',name='episode0',*,interventions=5,result='success',mi
                 elif cycle<interventions and phase==15:mode='HUMAN_LEFT';owners=[2,2,0,0];kind=None
                 elif cycle<interventions and phase==80:mode='RESUMING';owners=[0]*4;kind=None
                 else:mode='POLICY';identifier=None;owners=[1]*4;kind='human_end' if phase==90 and cycle<interventions else None
-                context=dict(mode=mode,intervention_id=identifier,stage=stage,prompt='Record '+stage,model_version='fixture-checkpoint',generation=i)
+                context=dict(mode=mode,intervention_id=identifier,stage=stage if record_labels else None,prompt='Record '+stage if record_labels else None,model_version='fixture-checkpoint',generation=i)
+                if not record_labels:context.pop('stage');context.pop('prompt')
                 event=dict(event_type='control_context',stamp_ns=stamp,context=context)
                 send('/recording/control_context',types['std_msgs/msg/String'](json.dumps(event)),stamp)
                 if kind:

@@ -29,7 +29,7 @@ def defaults():
       normal_root=TRAIN+'/normal/full-block-more/dagger/dagger-data-early',
       speedup_root=TRAIN+'/speedup/full-block-more/dagger/dagger-data-early',
       training_fps=30,materialize_training=True,bc_root=TRAIN+'/BC/full-block-more/dagger/dagger-data-early',recap_root=TRAIN+'/RECAP/full-block-more/dagger/dagger-data-early',
-      purpose_layout='reason-recap-v2',bc_batch_size=20,batch_size=20,purposes=['BC','RECAP'],image_mode='three',prompt_mode='recorded',prompt_templates=None,prompt_presets={},
+      purpose_layout='reason-recap-v2',bc_batch_size=20,batch_size=20,purposes=['BC','RECAP'],image_mode='three',prompt_mode='recorded',prompt_templates=None,prompt_presets={},reason_stage_map=None,reason_presets={},
       upload_raw=True,upload_202=True,upload_28=True,follow_trim_s=.3,pre_takeover_s=1.,
       poll_seconds=3,stable_seconds=5,enrich_missing=False,round=1,scenario_tag='ID',operator_id='',
       success_criteria='',max_duration_s=120,
@@ -47,6 +47,8 @@ def validate(value):
         value.setdefault('group_policies',None)
         value.setdefault('prompt_templates',None)
         value.setdefault('prompt_presets',{})
+        value.setdefault('reason_stage_map',None)
+        value.setdefault('reason_presets',{})
         value.setdefault('purpose_layout','legacy-v1');value.setdefault('bc_batch_size',value.get('batch_size',20))
         value.setdefault('training_fps',30);value.setdefault('materialize_training',False)
         for name in ('bc_root','recap_root'):value.setdefault(name,defaults()[name])
@@ -74,7 +76,7 @@ def validate(value):
     if type(cfg['batch_size']) is not int or not 1<=cfg['batch_size']<=1000000:raise ValueError('批次条数必须为正整数')
     if not isinstance(cfg['purposes'],list) or (not cfg['purposes'] and not (cfg['output_profile']==NATIVE and cfg['materialize_training'])) or len(set(cfg['purposes']))!=len(cfg['purposes']) or set(cfg['purposes'])-{'BC','RECAP'}:
         raise ValueError('至少选择 BC 或 RECAP 一种用途')
-    if cfg['image_mode'] not in ('three','four') or cfg['prompt_mode'] not in ('stage','goal','recorded'):
+    if cfg['image_mode'] not in ('three','four') or cfg['prompt_mode'] not in ('stage','reason','goal','recorded'):
         raise ValueError('图像路数或 Prompt 模式无效')
     for name in ('upload_raw','upload_202','upload_28','enrich_missing'):
         if type(cfg[name]) is not bool:raise ValueError('开关必须为勾选值')
@@ -91,6 +93,10 @@ def validate(value):
     presets=cfg['prompt_presets']
     if not isinstance(presets,dict) or any(not isinstance(k,str) or not k.strip() or k=='番茄采摘' for k in presets):raise ValueError('预设名称须为非空文本；番茄采摘为内置预设')
     cfg['prompt_presets']={k:templates(v) for k,v in presets.items()}
+    from .annotation_policy import reason_mapping
+    if cfg['reason_stage_map'] is not None:cfg['reason_stage_map']=reason_mapping(cfg['reason_stage_map'])
+    if not isinstance(cfg['reason_presets'],dict):raise ValueError('原因映射预设格式无效')
+    cfg['reason_presets']={k:reason_mapping(v) for k,v in cfg['reason_presets'].items() if k in cfg['prompt_presets']}
     roi=cfg['roi']
     if not isinstance(roi,dict) or set(roi)!=set(defaults()['roi']):raise ValueError('ROI 设置无效')
     for name in ('locator','norm_stats','python'):
@@ -101,7 +107,7 @@ def validate(value):
 
 def identity(cfg):
     # The batch size can change prospectively without reconverting old episodes.
-    settings={k:v for k,v in cfg.items() if k not in ('batch_size','bc_batch_size','poll_seconds','stable_seconds','prompt_presets') and not (k in ('group_policies','prompt_templates') and v is None)}
+    settings={k:v for k,v in cfg.items() if k not in ('batch_size','bc_batch_size','poll_seconds','stable_seconds','prompt_presets','reason_presets') and not (k in ('group_policies','prompt_templates','reason_stage_map') and v is None)}
     norm=Path(cfg['roi']['norm_stats']) if cfg['roi']['norm_stats'] else None
     return digest(dict(settings=settings,recipe=recipe(),norm_stats_sha256=file_digest(norm) if cfg['image_mode']=='four' and norm and norm.is_file() else None))[:20]
 

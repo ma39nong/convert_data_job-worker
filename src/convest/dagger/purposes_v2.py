@@ -11,6 +11,7 @@ from .native_workflow import verify_tree
 from .common import digest,write_json
 from .purpose_rules import signals,annotations,REASONS,OTHER
 from .stages import templates
+from .annotation_policy import reason_mapping,reason_id,STAGE_IDS
 
 PROFILE='reason-recap-v2'
 
@@ -67,22 +68,21 @@ def derive_v2(normal,output,purpose):
         return index
     stage=output.with_name('.'+output.name+'-'+uuid.uuid4().hex+'.partial');stage.mkdir(parents=True)
     info=json.loads((normal/'meta/info.json').read_text());tasks=[json.loads(x)['task'] for x in (normal/'meta/tasks.jsonl').read_text().splitlines()]
-    writers={};records=[];totals={};ignored={}
+    writers={};records=[];totals={};ignored={};reason_codes=set()
     for e in map(json.loads,(normal/'meta/episodes.jsonl').read_text().splitlines()):
         ei=e['episode_index'];c=rows(normal,ei,info);p=json.loads((normal/f'processing/episode_{ei:06d}.json').read_text());ctx=context(normal,p);source=ctx['episode']
-        correction_prompt=templates(ctx.get('prompt_templates'))['harvest']
-        if purpose=='BC' and correction_prompt not in tasks:tasks.append(correction_prompt)
+        mapping=reason_mapping(ctx.get('reason_stage_map'));accepted_codes={k for k,v in mapping.items() if v is not None}
         uid=p['source_episode_uid'];n=len(c['action'])
-        sig=signals(c['source_timestamp_ns'],ctx['control'],source,p.get('pre_takeover_s',1.))
+        sig=signals(c['source_timestamp_ns'],ctx['control'],source,p.get('pre_takeover_s',1.),ctx.get('reason_stage_map'))
         for key,v in sig.items():c['dagger.'+key]=v
-        registry=annotations(source)
+        registry=annotations(source);reason_codes.update(mapping);reason_codes.update(r['code'] for r in registry.values() if r.get('code'))
         if purpose=='RECAP':
             # Every normal row stays. Only action supervision is masked.
             out=base_columns(c)
             for key in MASK_KEYS:out[key]=c['recap.'+key.removeprefix('dagger.')].copy()
             # Operator mistakes and unknown-reason human actions are not expert positives.
             human=sig['ownership']==2
-            accepted=np.isin(sig['reason_id'],[1,2,3])
+            accepted=np.isin(sig['reason_id'],[reason_id(code) for code in accepted_codes])
             expanded=np.repeat(human&~accepted[:,None],[7,22,7,22],axis=1)
             out['dagger.action_mask'][expanded]=False;out['dagger.action_weight'][expanded]=0
             out['dagger.action_mask'][sig['reason_id']==4,:]=False;out['dagger.action_weight'][sig['reason_id']==4,:]=0
@@ -90,7 +90,7 @@ def derive_v2(normal,output,purpose):
             for g,(a,b) in enumerate(((0,7),(7,29),(29,36),(36,58))):out['dagger.max_horizon'][~out['dagger.action_mask'][:,a:b].any(axis=1),g]=0
             known=source.get('task_result') in ('success','failure')
             out['recap.result_known']=np.full(n,known,bool)
-            out['recap.value_mask']=np.full(n,known,bool)&(sig['reason_id']!=4)
+            out['recap.value_mask']=np.full(n,known,bool)&~np.isin(sig['reason_id'],[reason_id(code) for code,v in mapping.items() if v is None])
             out['recap.advantage_ready']=np.zeros(n,bool)
             out['recap.is_terminal']=np.zeros(n,bool)
             out['recap.trajectory_index']=np.zeros(n,np.int64)
@@ -99,12 +99,15 @@ def derive_v2(normal,output,purpose):
         else:
             for identifier,r in registry.items():
                 keep=(sig['intervention_id']==identifier)&~c['bc.excluded'].astype(bool)
-                if r['code'] not in REASONS:
+                if r['code'] not in accepted_codes:
                     if keep.any():ignored[r.get('raw') or 'unlabeled']=ignored.get(r.get('raw') or 'unlabeled',0)+int(keep.sum())
                     continue
-                for start,end in ranges(c,keep,parent['fps']):records.append((ei,c,p,start,end,uid,identifier,{**r,'quality_grade':(source.get('quality') or {}).get('grade')}))
+                stage_name=None if ctx.get('prompt_mode')=='goal' else mapping[r['code']]
+                correction_prompt=templates(ctx.get('prompt_templates'))[stage_name or 'goal']
+                if correction_prompt not in tasks:tasks.append(correction_prompt)
+                for start,end in ranges(c,keep,parent['fps']):records.append((ei,c,p,start,end,uid,identifier,{**r,'training_stage':stage_name,'training_prompt':correction_prompt,'reason_stage_map':mapping,'quality_grade':(source.get('quality') or {}).get('grade')}))
     if purpose=='RECAP':
-        writer=DatasetWriter(stage/'RECAP',parent['fps'],'RECAP',tasks);writer.selection_profile=PROFILE;positions={uid:0 for uid in totals}
+        writer=DatasetWriter(stage/'RECAP',parent['fps'],'RECAP',tasks);writer.selection_profile=PROFILE;writer.reason_codes=sorted(reason_codes);positions={uid:0 for uid in totals}
         for _,_,_,_,uid,ctx in records:
             destination=stage/'RECAP'/f'processing/sources/{uid}.json'
             if not destination.exists():write_json(destination,ctx)
@@ -124,15 +127,19 @@ def derive_v2(normal,output,purpose):
         corrections={}
         for ei,c,p,start,end,uid,identifier,r in records:
             reason=r['code'];writer=writers.get(reason)
-            if writer is None:writer=writers[reason]=DatasetWriter(stage/reason,parent['fps'],'BC',tasks);writer.selection_profile=PROFILE
+            if writer is None:writer=writers[reason]=DatasetWriter(stage/reason,parent['fps'],'BC',tasks);writer.selection_profile=PROFILE;writer.reason_codes=sorted(reason_codes)
             out={k:v[start:end] for k,v in base_columns(c).items()}
             for key in MASK_KEYS:out[key]=c['bc.'+key.removeprefix('dagger.')][start:end]
             # This is the processing-side correction target, never a raw rewrite.
-            out['task_index']=np.full(end-start,tasks.index(correction_prompt),np.int64)
-            out['dagger.correction_subtask']=np.full(end-start,1,np.int8)
+            out['task_index']=np.full(end-start,tasks.index(r['training_prompt']),np.int64)
+            out['dagger.correction_subtask']=np.full(end-start,STAGE_IDS[r['training_stage']],np.int8)
+            out['dagger.training_stage_id']=out['dagger.correction_subtask'].copy()
+            out['dagger.training_stage_known']=np.full(end-start,r['training_stage'] is not None,bool)
+            out['dagger.prompt_source']=np.full(end-start,1 if r['training_stage'] is not None else 2,np.int8)
+            out['coarse_stage_index']=np.full(end-start,1 if r['training_stage'] is not None else 0,np.int64)
             correction=uid+':'+str(identifier);corrections.setdefault(reason,set()).add(correction)
-            writer.add(out,cut_images(normal,ei,info,start,end,p['image_audit']),dict(source_episode_uid=uid,parent_episode_index=ei,parent_rows=list(range(start,end)),intervention_id=identifier,correction_uid=correction,reason_code=reason,raw_reason_code=r['raw'],quality_grade=r.get('quality_grade'),correction_subtask='harvest',original_task_indices=c['task_index'][start:end].tolist()))
-        outputs={reason:dict(path=reason,correction_count=len(corrections[reason]),**w.finish(binding,source=str(normal.resolve()),reason_code=reason,correction_count=len(corrections[reason]),selection='human correction only; harvest target assigned by processing')) for reason,w in writers.items()}
+            writer.add(out,cut_images(normal,ei,info,start,end,p['image_audit']),dict(source_episode_uid=uid,parent_episode_index=ei,parent_rows=list(range(start,end)),intervention_id=identifier,correction_uid=correction,reason_code=reason,raw_reason_code=r['raw'],quality_grade=r.get('quality_grade'),correction_subtask=r['training_stage'],correction_prompt=r['training_prompt'],reason_stage_map=r['reason_stage_map'],annotation_source='operator_reason_mapping' if r['training_stage'] else 'task_goal',original_coarse_stage_indices=c['coarse_stage_index'][start:end].tolist(),original_task_indices=c['task_index'][start:end].tolist()))
+        outputs={reason:dict(path=reason,correction_count=len(corrections[reason]),**w.finish(binding,source=str(normal.resolve()),reason_code=reason,correction_count=len(corrections[reason]),selection='human correction only; configurable reason target assigned by processing')) for reason,w in writers.items()}
     verify_tree(normal)
     index=dict(profile=PROFILE,purpose=purpose,parent_checksums_sha256=binding,outputs=outputs,ignored_reason_rows=ignored)
     write_json(stage/'purpose-index.json',index);output.parent.mkdir(parents=True,exist_ok=True);stage.rename(output);return index

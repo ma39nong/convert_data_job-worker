@@ -84,7 +84,7 @@ def pair_interventions(events, *, interrupted):
     return starts, intervals
 
 
-def inspect(episode, task_card, *, effective_annotation=None,allowed_grades=('A','B')):
+def inspect(episode, task_card, *, effective_annotation=None,allowed_grades=('A','B'),require_stage=True):
     episode = Path(episode).resolve()
     failures, warnings, checks = [], [], {}
     info = json.loads((episode/'episode.json').read_text())
@@ -139,7 +139,7 @@ def inspect(episode, task_card, *, effective_annotation=None,allowed_grades=('A'
             for _, context in contexts:
                 if context.get('mode') not in allowed or (info.get('source_type')!='initial_demo' and not context.get('model_version')):
                     raise ValueError('控制模式无效或缺少策略版本')
-                if 'intervention_id' not in context or 'stage' not in context:
+                if 'intervention_id' not in context or require_stage and 'stage' not in context:
                     raise ValueError('模式变化缺少 intervention_id 或 stage')
             ci=0;current=None
             for stamp,values in owners:

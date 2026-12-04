@@ -12,7 +12,7 @@ from convest.dagger.worker import Engine
 from convest.dagger.config import defaults
 
 
-def fixture(root,uid='sample',prompt_templates=None):
+def fixture(root,uid='sample',prompt_templates=None,reason_stage_map=None,prompt_mode=None):
  n=48;fps=10;timeline=np.arange(n,dtype=np.int64)*100_000_000+1_000_000_000
  reasons=['F01_early','F02_retry','F03_roll','F04_other'];owners=[];contexts=[];events=[]
  for i,t in enumerate(timeline):
@@ -33,7 +33,7 @@ def fixture(root,uid='sample',prompt_templates=None):
  # One intervention contains two physical pieces but must still count only once.
  c['bc.action_mask'][5]=False;c['bc.action_weight'][5]=0;c['bc.excluded'][5]=True
  w=DatasetWriter(root,fps,'normal',['original pickup'])
- w.add(c,(({'head':np.full((16,16,3),i*4,np.uint8)}, {}) for i in range(n)),dict(source_episode_uid=uid,parent_rows=list(range(n)),episode=info,control=control,prompt_templates=prompt_templates,pre_takeover_s=.2))
+ w.add(c,(({'head':np.full((16,16,3),i*4,np.uint8)}, {}) for i in range(n)),dict(source_episode_uid=uid,parent_rows=list(range(n)),episode=info,control=control,prompt_templates=prompt_templates,reason_stage_map=reason_stage_map,prompt_mode=prompt_mode,pre_takeover_s=.2))
  w.finish('native-parent');return timeline,control,info
 
 

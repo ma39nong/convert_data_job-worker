@@ -165,6 +165,7 @@ def build(source,output,cfg,*,purposes,guard,progress,roi=None):
               follow_trim_s=cfg['follow_trim_s'],pre_takeover_s=cfg['pre_takeover_s'],
               fps=30,clean_idle=True,roi=roi or cfg['roi'])
     if cfg.get('prompt_templates') is not None:plan['prompt_templates']=cfg['prompt_templates']
+    if cfg.get('reason_stage_map') is not None:plan['reason_stage_map']=cfg['reason_stage_map']
     if cfg['image_mode']=='four':
         from .resources import for_episode
         from .config import ROOT

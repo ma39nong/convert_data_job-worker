@@ -66,6 +66,6 @@ def test_prompt_receipt_reads_actual_episode_text_and_keeps_history(tmp_path):
  (root/'meta/episodes.jsonl').write_text(json.dumps({'tasks':['recorded lift','recorded pick']})+'\n'+json.dumps({'tasks':['recorded pick']})+'\n')
  proof=prompt_receipt(root,'recorded')
  assert proof=={'source':'采集时的实际指令','tasks':['recorded lift','recorded pick']}
- assert prompt_receipt(root,'recorded',correction=True)['source']=='纠偏目标（harvest）'
+ assert prompt_receipt(root,'recorded',correction=True)['source']=='接管原因对应的纠偏目标'
  assert prompt_receipt(tmp_path/'old-missing','stage') is None
  assert proof['source']=='采集时的实际指令'

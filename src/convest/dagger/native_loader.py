@@ -16,6 +16,7 @@ from .mcap_io import joint_values
 from .protocol import GROUPS, output_topic
 from .segments import classify, horizon_lengths, PART_SIZES
 from .stages import label_frames
+from convest.archive_policy import require_active_path
 
 
 def rgb_array(frame, color):
@@ -30,7 +31,7 @@ def rgb_array(frame, color):
 
 class NativeLoader:
     def __init__(self, root):
-        self.root = Path(root).resolve()
+        self.root = require_active_path(root)
         self.bundle_root = self.root
         self._croppers = {}
         self.load_plan = {}

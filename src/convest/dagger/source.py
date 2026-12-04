@@ -8,6 +8,7 @@ from convest.mcap_input import assets
 from convest.capture.transfer import manifest
 from convest.config import digest as object_digest
 from .common import digest
+from convest.archive_policy import require_active_path
 
 
 def read_info(source):
@@ -18,10 +19,11 @@ def read_info(source):
 
 
 def candidates(root):
+    require_active_path(root)
     root=Path(root)
     groups={root.name:root} if root.name in ('A','B','C','D','pending') else {g:root/g for g in ('A','B','C','D','pending')}
     for group,parent in groups.items():
-        if not parent.is_dir():continue
+        if not parent.is_dir() or parent.is_symlink():continue
         for source in sorted(parent.iterdir()):
             if not source.name.startswith('.') and source.is_dir() and not source.is_symlink() and (source/'episode.json').is_file() and any(source.glob('*.mcap')):
                 yield group,source

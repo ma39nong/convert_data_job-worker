@@ -11,6 +11,7 @@ from convest.capture.config import load as load_capture
 from .transport import endpoint
 from .oss_transfer import DEFAULT_DELIVERY
 from convest.group_policies import defaults as default_group_policies,policies,source_groups
+from convest.archive_policy import require_active_path
 
 ROOT = WORKSPACE / 'outputs/gui'
 from convest.sources.robot_rosbag2 import MISSING_POLICIES,missing_policies
@@ -115,6 +116,8 @@ def validate(settings):
             if type(t.get(key)) is not bool: raise ValueError('任务开关无效')
         if t['auto_upload_paths']: t.update(generated)
         for key in ('source', 'raw_root', 'lerobot_root', 'normal_root', 'speedup_root','native_root'): t[key] = path(t.get(key))
+        for key in ('source','raw_root','lerobot_root','normal_root','speedup_root','native_root'):
+            require_active_path(t[key])
         source = Path(t['source']).resolve()
         if source == WORKSPACE or WORKSPACE.is_relative_to(source) or source.is_relative_to(ROOT / 'runs'):
             raise ValueError('本机输入不能包含工程目录或运行输出')

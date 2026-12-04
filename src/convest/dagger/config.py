@@ -9,6 +9,7 @@ from convest.gui.config import path
 from convest.gui.transport import endpoint
 from .common import write_json,recipe,digest as file_digest
 from .directory_layout import DATED, LEGACY as LEGACY_DIRECTORIES
+from convest.archive_policy import require_active_path
 
 ROOT=Path(os.environ.get('DAGGER_UI_ROOT',str(WORKSPACE/'outputs/dagger-ui'))).expanduser().absolute()
 DATA='/data/data-demo/real/tomato/data'
@@ -67,11 +68,14 @@ def validate(value):
     if cfg['schema_version']!=1:raise ValueError('设置版本无效')
     for name in ('data_server','training_server'):cfg[name]=endpoint(cfg[name])
     for name in ('local_output','raw_root','lerobot_root','normal_root','speedup_root','bc_root','recap_root'):cfg[name]=path(cfg[name])
+    for name in ('local_output','raw_root','lerobot_root','normal_root','bc_root','recap_root'):
+        require_active_path(cfg[name])
     if cfg['materialize_training']:
         roots=[Path(cfg[k]) for k in ('normal_root','bc_root','recap_root')]
         if any(a.is_relative_to(b) or b.is_relative_to(a) for i,a in enumerate(roots) for b in roots[i+1:]):raise ValueError('normal、BC和RECAP目标目录不能重叠')
     cfg['source']=path(cfg['source']) if cfg['source'] else ''
     if cfg['source']:
+        require_active_path(cfg['source'])
         source=Path(cfg['source']).resolve();output=Path(cfg['local_output']).resolve()
         if source.is_relative_to(output) or output.is_relative_to(source):raise ValueError('本地成品目录不能与原始录制目录重叠')
     if Path(cfg['raw_root']).is_relative_to(Path(cfg['lerobot_root'])) or Path(cfg['lerobot_root']).is_relative_to(Path(cfg['raw_root'])):

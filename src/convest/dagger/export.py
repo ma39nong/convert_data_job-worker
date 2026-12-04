@@ -294,6 +294,8 @@ def write_package(episode, output, task_card, *, purpose, cameras, follow_trim_s
 def load_action_chunk(package, frame_index, horizon=50, *, episode_index=0):
     """Mask-safe adapter primitive: no padding/cross-boundary copying of labels."""
     import pyarrow.parquet as pq
+    from convest.archive_policy import require_active_path
+    package=require_active_path(package)
     if type(frame_index) is not int or type(horizon) is not int or horizon<1:
         raise ValueError('Frame index and positive horizon must be integers')
     if type(episode_index) is not int or episode_index<0:raise ValueError('Episode index must be a nonnegative integer')
@@ -337,6 +339,8 @@ if __name__=='__main__':main()
 
 def load_training_stats(package):
     """Authoritative masked moments; stock LeRobot pooling ignores dimension_count."""
+    from convest.archive_policy import require_active_path
+    package=require_active_path(package)
     file=Path(package)/'meta/dagger_masked_stats.json'
     if not file.is_file():file=Path(package)/'meta/stats.json'  # historical masked packages
     stats=json.loads(file.read_text())

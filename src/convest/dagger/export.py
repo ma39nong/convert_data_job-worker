@@ -91,7 +91,7 @@ def stored_statistics(columns):
 
 def write_package(episode, output, task_card, *, purpose, cameras, follow_trim_s=.3,
                   pre_takeover_s=1., latest_round=None, auto_weight=.3, numeric_only=False, integrity_report=None, conformance_report=None, effective_annotation=None,
-                  prompt_mode="stage", image_mode="three", roi=None, clean_idle=True):
+                  prompt_mode="stage", image_mode="three", roi=None, clean_idle=True, allowed_grades=('A','B')):
     """One input episode per immutable output package; never modifies raw MCAP."""
     import pyarrow as pa
     import pyarrow.parquet as pq
@@ -101,7 +101,7 @@ def write_package(episode, output, task_card, *, purpose, cameras, follow_trim_s
     if output.exists() or output.resolve().is_relative_to(episode):
         raise ValueError('Output must be new and outside the original episode')
     if not numeric_only and not cameras:raise ValueError('RGB export requires explicit --camera key=topic mapping')
-    report=inspect(episode,task_card,effective_annotation=effective_annotation)
+    report=inspect(episode,task_card,effective_annotation=effective_annotation,allowed_grades=allowed_grades)
     if report['status']!='PASSED':raise ValueError('DAgger gates failed: '+'; '.join(report['failures']))
     info=json.loads((episode/'episode.json').read_text())
     if effective_annotation is not None:info['dagger']=effective_annotation['dagger']

@@ -9,6 +9,7 @@ from convest.config import digest as object_digest
 from convest.gui.retention import check_tree
 from convest.ingest.inputs import snapshot, require_same
 from .batch import verify_package
+from .group_policies import policy,archive_converted
 
 
 def flush(path):
@@ -78,9 +79,15 @@ def verify_raw(engine,item):
 
 def release_raw(engine,item):
     if item.get('release',{}).get('status')=='released':return
-    if not engine.cfg['upload_raw'] or item.get('raw_state')!='uploaded':return
-    if item['group'] in ('A','B'):
+    p=policy(engine.cfg,item['group'])
+    if not p['upload'] or not p['delete_raw'] or item.get('raw_state')!='uploaded':return
+    if p['convert']:
         if item['state'] not in ('converted','completed','excluded'):return
+        # New policies release converted raw only after the result is safely sealed.
+        if engine.cfg.get('group_policies') is not None and item['state']!='excluded':
+            batch=next((b for b in engine.state['batches'] if b['id']==item.get('batch_id')),None)
+            if not batch or batch['state']=='sealing' or batch.get('error'):return
+            for path in batch['outputs'].values():verify_package(Path(path))
         # Each enabled purpose must be committed or explicitly excluded.
         for purpose in (('NATIVE',) if engine.cfg.get('output_profile')=='native_indexed_v2' else engine.cfg['purposes']):
             if purpose in item['outputs']:
@@ -92,7 +99,7 @@ def release_raw(engine,item):
                 if not files:raise ValueError('缺少单条转换落盘凭据，保留原包')
                 verify_tree(path,files)
             elif purpose not in item['excluded']:raise ValueError('转换尚未完成，保留原包')
-    elif item['group'] not in ('C','D') or item['state']!='archive_only':return
+    elif item['state']!='archive_only':return
     path=Path(item['source']);root=Path(engine.cfg['source'])
     parent=root if root.name==item['group'] else root/item['group']
     if path!=parent/item['episode'] or path.name.startswith('.'):
@@ -111,7 +118,8 @@ def release_batch(engine,batch):
     if batch.get('release',{}).get('status')=='released' or batch['state']!='completed':return
     cfg=engine.cfg
     # A local-only run must remain inspectable. Both destinations are required.
-    if not (cfg['upload_raw'] and cfg['upload_202'] and cfg['upload_28']):return
+    if not (archive_converted(cfg) and cfg['upload_28']):return
+    if any(not policy(cfg,engine.state['items'][k].get('group','A'))['upload'] for k in batch['members']):return
     if not batch['outputs']:return
     if cfg.get('output_profile')=='native_indexed_v2' and cfg.get('materialize_training'):
         return release_layered_batch(engine,batch)
@@ -133,7 +141,7 @@ def release_batch(engine,batch):
     for key in batch['members']:
         item=engine.state['items'][key]
         # Do not remove the only remaining converted copy while raw release needs it.
-        if item.get('release',{}).get('status')!='released':raise ValueError('等待原包安全释放完成')
+        if policy(cfg,item.get('group','A'))['delete_raw'] and item.get('release',{}).get('status')!='released':raise ValueError('等待原包安全释放完成')
         for purpose,local in item['outputs'].items():
             path=Path(local)
             if path!=Path(cfg['local_output'])/'.episodes'/engine.root.name/item['id']/purpose:
@@ -164,6 +172,15 @@ def release_layered_batch(engine,batch):
         if proof['server']!=server or proof['destination']!=str(destination) or proof['identity']!=identity:raise ValueError('交付凭据与当前目标不一致')
         if not batch.get('release'):verify_package(path);verify_tree(path,proof['files'])
         checks.append((server,destination,proof['files'],identity));packages.append(path)
+    if cfg.get('purpose_layout')=='reason-recap-v2':
+        queue=engine.state.get('bc_queue',{})
+        keys=batch.get('bc_clip_keys',[])
+        if any(queue.get('clips',{}).get(k,{}).get('state')!='delivered' for k in keys):return
+        for b in queue.get('batches',[]):
+            if not set(b['clips']).intersection(keys):continue
+            proof=b.get('proof')
+            if not proof:raise ValueError('BC独立封包缺少上传凭据，保留本机数据')
+            engine.verify_backup(proof['server'],Path(proof['destination']),proof['files'],proof['identity'])
     for relative,local in batch['outputs'].items():
         path=Path(local)
         if path!=Path(cfg['local_output'])/'batches'/engine.root.name/relative or '..' in Path(relative).parts:raise ValueError('原生批次路径不属于当前任务')
@@ -174,9 +191,9 @@ def release_layered_batch(engine,batch):
             if not base.is_relative_to(path.resolve()):raise ValueError('原生成员路径越界')
             paths.extend(base/'dataset'/name for name in ('data','videos','streams'))
         group=Path(relative).parts[-2]
-        for variant in ['normal',*cfg['purposes']]:
+        for variant in ['normal',*[v for v in cfg['purposes'] if v!='BC' or cfg.get('purpose_layout')!='reason-recap-v2']]:
             key=str(Path(variant)/group/batch['id']);local=batch.get('training_outputs',{}).get(key)
-            expected=Path(cfg['local_output'])/'training'/engine.root.name/group/batch['id']/variant
+            expected=Path(cfg['local_output'])/'training'/engine.root.name/group/batch['id']/('RECAP-v2/RECAP' if variant=='RECAP' and cfg.get('purpose_layout')=='reason-recap-v2' else variant)
             if not local or Path(local)!=expected:raise ValueError('缺少对应训练成品或路径不符')
             root=cfg[{'normal':'normal_root','BC':'bc_root','RECAP':'recap_root'}[variant]]
             delivery('28:'+key,expected,cfg['training_server'],Path(root)/group/batch['id'])
@@ -184,7 +201,7 @@ def release_layered_batch(engine,batch):
             paths.extend(expected/name for name in ('data','videos') if (expected/name).exists() or batch.get('release') and any(t['path']==str(expected/name) for t in batch['release']['trees']))
     for key in batch['members']:
         item=engine.state['items'][key]
-        if item.get('release',{}).get('status')!='released':raise ValueError('等待原包安全释放完成')
+        if policy(cfg,item.get('group','A'))['delete_raw'] and item.get('release',{}).get('status')!='released':raise ValueError('等待原包安全释放完成')
         for purpose,local in item['outputs'].items():
             path=Path(local)
             if purpose!='NATIVE' or path!=Path(cfg['local_output'])/'.episodes'/engine.root.name/item['id']/'NATIVE':raise ValueError('单条原生包路径不符')
@@ -196,4 +213,7 @@ def release_layered_batch(engine,batch):
         verify_raw(engine,item)
     trees=None if batch.get('release') else plan(paths)
     for args in checks:engine.verify_backup(*args)
+    if cfg.get('purpose_layout')=='reason-recap-v2':
+        from .bc_queue import release_for_batch
+        release_for_batch(engine,batch.get('bc_clip_keys',[]))
     release_trees(engine,batch,paths,trees)

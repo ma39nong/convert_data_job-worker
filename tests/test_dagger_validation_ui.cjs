@@ -26,7 +26,7 @@ test('layered mode exposes normal and purpose paths without speedup controls',()
  ctx.renderMode();assert.match(get('pipeline-hint').textContent,/完整normal/);
  assert.equal(get('bc_root').label.hidden,false);assert.equal(get('training_fps').disabled,false);
  get('materialize_training').checked=false;ctx.renderMode();assert.equal(get('bc_root').label.hidden,true);
- assert.match(get('training-hint').textContent,/原生训练包/);
+ assert.doesNotMatch(html,/id="training-hint"/);
 });
 
 test('format selector and replacement summary are absent; saved profile still controls compatibility',()=>{
@@ -36,4 +36,24 @@ test('format selector and replacement summary are absent; saved profile still co
  vm.runInContext(src.slice(src.indexOf('function nativeMode()'),src.indexOf('function renderMode()')),ctx);
  assert.equal(ctx.nativeMode(),true);ctx.cfg.output_profile='dagger_masked_30hz_v1';assert.equal(ctx.nativeMode(),false);
  assert.doesNotMatch(src,/\$\('output_profile'\)/);
+});
+
+test('independent reason queue UI counts interventions and retains manual threshold',()=>{
+ const html=fs.readFileSync('src/convest/dagger/static/index.html','utf8');assert.match(html,/id="bc_batch_size"/);assert.doesNotMatch(html,/F01／F02／F03 分别累计/);
+ const node={textContent:''},ctx={$:()=>node,text:(n,v)=>n.textContent=v,names:{completed:'已完成'}};vm.createContext(ctx);
+ vm.runInContext(src.slice(src.indexOf('function renderBCQueue('),src.indexOf('async function action(kind)')),ctx);
+ ctx.renderBCQueue({clips:{a:{reason:'F01_early',state:'pending'},b:{reason:'F01_early',state:'pending'},c:{reason:'F02_retry',state:'delivered'}},batches:[]});
+ assert.match(node.textContent,/F01_early 待封包 2条/);assert.doesNotMatch(node.textContent,/F02_retry/);
+});
+
+test('category matrix locks C and upload/delete dependency without touching conversion',()=>{
+ const nodes={};for(const g of 'ABCD')for(const k of ['upload','convert','delete_raw'])nodes[g+':'+k]={checked:true,disabled:false};
+ const ctx={document:{querySelector:s=>{const g=s.match(/data-group="(.)"/)[1],k=s.match(/data-option="([^"]+)"/)[1];return nodes[g+':'+k];}}};vm.createContext(ctx);
+ vm.runInContext(src.slice(src.indexOf('function syncGroupControls('),src.indexOf("for(const e of document.querySelectorAll('[data-group]'))",src.indexOf('function syncGroupControls('))),ctx);
+ nodes['D:upload'].checked=false;ctx.syncGroupControls();
+ assert.equal(nodes['C:convert'].checked,false);assert.equal(nodes['C:convert'].disabled,true);
+ assert.equal(nodes['D:delete_raw'].checked,false);assert.equal(nodes['D:delete_raw'].disabled,true);assert.equal(nodes['D:convert'].checked,true);
+ const html=fs.readFileSync('src/convest/dagger/static/index.html','utf8');assert.match(html,/<summary>各类别处理设置<\/summary>/);
+ assert.doesNotMatch(html,/id="upload_raw"|id="upload_202"/);
+ assert.ok(html.indexOf('id="training_fps"')<html.indexOf('id="upload_28"'));assert.ok(html.indexOf('id="upload_28"')<html.indexOf('id="materialize_training"'));
 });

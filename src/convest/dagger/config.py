@@ -21,7 +21,7 @@ def defaults():
     # Only reuse statistics whose identity matches the reviewed in-hand119 model.
     candidates=(ROOT/'resources/inhand119/norm_stats.json',Path.home()/'tomato-openpi/assets/tomato_in_hand119_rgb_crop_v3_r1_delta_30hz/norm_stats.json')
     norm_stats=next((str(p) for p in candidates if p.is_file() and file_digest(p)=='8b06358841e0570ff842883ab8a49a0fd3c9be7b68b59820d93741cd8a06ccde'),'')
-    return dict(schema_version=1,output_profile=NATIVE,source='',local_output=str(ROOT/'datasets'),
+    return dict(group_policies=None,schema_version=1,output_profile=NATIVE,source='',local_output=str(ROOT/'datasets'),
       data_server=dict(host='192.168.10.202',user='user',port=22),
       training_server=dict(host='28',user='mengxiang',port=28),
       raw_root=DATA+'/mcap/sharpa/full-block-more/dagger-data-early',
@@ -29,7 +29,7 @@ def defaults():
       normal_root=TRAIN+'/normal/full-block-more/dagger/dagger-data-early',
       speedup_root=TRAIN+'/speedup/full-block-more/dagger/dagger-data-early',
       training_fps=30,materialize_training=True,bc_root=TRAIN+'/BC/full-block-more/dagger/dagger-data-early',recap_root=TRAIN+'/RECAP/full-block-more/dagger/dagger-data-early',
-      batch_size=20,purposes=['BC','RECAP'],image_mode='three',prompt_mode='stage',
+      purpose_layout='reason-recap-v2',bc_batch_size=20,batch_size=20,purposes=['BC','RECAP'],image_mode='three',prompt_mode='stage',
       upload_raw=True,upload_202=True,upload_28=True,follow_trim_s=.3,pre_takeover_s=1.,
       poll_seconds=3,stable_seconds=5,enrich_missing=False,round=1,scenario_tag='ID',operator_id='',
       success_criteria='',max_duration_s=120,
@@ -44,10 +44,16 @@ def validate(value):
         value={**value,'output_profile':LEGACY}
     if isinstance(value,dict):
         value={**value}
+        value.setdefault('group_policies',None)
+        value.setdefault('purpose_layout','legacy-v1');value.setdefault('bc_batch_size',value.get('batch_size',20))
         value.setdefault('training_fps',30);value.setdefault('materialize_training',False)
         for name in ('bc_root','recap_root'):value.setdefault(name,defaults()[name])
     if not isinstance(value,dict) or set(value)!=set(defaults()):raise ValueError('DAgger 设置格式无效')
     cfg=deepcopy(value)
+    from .group_policies import validate as validate_groups
+    validate_groups(cfg['group_policies'])
+    if cfg['purpose_layout'] not in ('legacy-v1','reason-recap-v2'):raise ValueError('Unknown purpose layout')
+    if type(cfg['bc_batch_size']) is not int or cfg['bc_batch_size']<1:raise ValueError('BC每包接管片段数须为正整数')
     if type(cfg['training_fps']) is not int or cfg['training_fps'] not in (10,20,30):raise ValueError('训练采样率须为10、20或30Hz')
     if type(cfg['materialize_training']) is not bool:raise ValueError('训练落盘开关无效')
     if cfg['output_profile'] not in (NATIVE,LEGACY):raise ValueError('转换格式无效')
@@ -88,7 +94,7 @@ def validate(value):
 
 def identity(cfg):
     # The batch size can change prospectively without reconverting old episodes.
-    settings={k:v for k,v in cfg.items() if k not in ('batch_size','poll_seconds','stable_seconds')}
+    settings={k:v for k,v in cfg.items() if k not in ('batch_size','bc_batch_size','poll_seconds','stable_seconds') and not (k=='group_policies' and v is None)}
     norm=Path(cfg['roi']['norm_stats']) if cfg['roi']['norm_stats'] else None
     return digest(dict(settings=settings,recipe=recipe(),norm_stats_sha256=file_digest(norm) if cfg['image_mode']=='four' and norm and norm.is_file() else None))[:20]
 

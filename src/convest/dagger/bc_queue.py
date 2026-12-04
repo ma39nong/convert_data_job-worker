@@ -1,0 +1,111 @@
+"""Independent persistent per-reason BC queues; count interventions, not pieces."""
+import json
+from pathlib import Path
+import uuid
+import time
+import numpy as np
+from convest.config import digest as identity
+from convest.capture.transfer import manifest
+from .common import write_json,digest
+from .training import DatasetWriter,verify
+from .purposes_v2 import rows,videos,PROFILE
+
+
+def enqueue(engine,shard,group,source_batch):
+    shard=Path(shard);verify(shard);info=json.loads((shard/'meta/info.json').read_text())
+    lineage=json.loads((shard/'processing/lineage.json').read_text());reason=lineage['reason_code']
+    queue=engine.state.setdefault('bc_queue',dict(clips={},batches=[]));keys=[]
+    for e in map(json.loads,(shard/'meta/episodes.jsonl').read_text().splitlines()):
+        ei=e['episode_index'];p=json.loads((shard/f'processing/episode_{ei:06d}.json').read_text())
+        key=reason+':'+p['correction_uid'];keys.append(key)
+        clip=queue['clips'].setdefault(key,dict(key=key,reason=reason,group=group,correction_uid=p['correction_uid'],state='pending',pieces=[],source_batches=[]))
+        piece=dict(path=str(shard),episode_index=ei,checksums_sha256=digest(shard/'checksums.sha256'))
+        if piece not in clip['pieces']:
+            if clip['state']!='pending':raise ValueError('已封包接管内容变化，不覆盖旧BC包')
+            clip['pieces'].append(piece)
+        if source_batch not in clip['source_batches']:clip['source_batches'].append(source_batch)
+    engine.save();return sorted(set(keys))
+
+
+def pack(clips,output):
+    output=Path(output);binding=identity(clips)
+    if output.exists():
+        result=verify(output)
+        if json.loads((output/'processing/lineage.json').read_text())['parent_checksums_sha256']!=binding:raise ValueError('BC pack membership differs')
+        return result
+    stage=output.with_name('.'+output.name+'-'+uuid.uuid4().hex+'.partial');stage.mkdir(parents=True);tasks=[];writer=None
+    for clip in clips:
+        for piece in clip['pieces']:
+            root=Path(piece['path']);verify(root)
+            if digest(root/'checksums.sha256')!=piece['checksums_sha256']:raise ValueError('BC staging clip changed')
+            info=json.loads((root/'meta/info.json').read_text());local=[json.loads(x)['task'] for x in (root/'meta/tasks.jsonl').read_text().splitlines()]
+            for task in local:
+                if task not in tasks:tasks.append(task)
+            if writer is None:writer=DatasetWriter(stage,info['fps'],'BC',tasks);writer.selection_profile=PROFILE
+            if writer.fps!=info['fps']:raise ValueError('BC pack cannot mix rates')
+            ei=piece['episode_index'];c=rows(root,ei,info);p=json.loads((root/f'processing/episode_{ei:06d}.json').read_text());c['task_index']=np.asarray([tasks.index(local[int(i)]) for i in c['task_index']],np.int64)
+            n=len(c['action']);writer.add(c,iter([(dict(),a) for a in p['image_audit']]),{**p,'quality_grade':clip['group'],'staging_parent':str(root),'staging_episode_index':ei},video_sources=videos(root,ei,info))
+    if writer is None:raise ValueError('Empty BC pack')
+    result=writer.finish(binding,reason_code=clips[0]['reason'],correction_count=len(clips),correction_uids=[c['correction_uid'] for c in clips],selection='independent reason pack')
+    output.parent.mkdir(parents=True,exist_ok=True);stage.rename(output);return result
+
+
+def tick(engine,force=False):
+    q=engine.state.get('bc_queue')
+    if not q:return
+    groups={}
+    for clip in q['clips'].values():
+        if clip['state']=='pending':groups.setdefault(clip['reason'],[]).append(clip)
+    limit=engine.cfg['bc_batch_size']
+    for reason,clips in groups.items():
+        while len(clips)>=limit or force and clips:
+            selected=clips[:limit];clips=clips[len(selected):]
+            identifier='bc-'+identity([c['key'] for c in selected])[:20]
+            output=Path(engine.cfg['local_output'])/'bc-sealed'/engine.root.name/reason/identifier
+            record=dict(id=identifier,reason=reason,groups=sorted({c['group'] for c in selected}),clips=[c['key'] for c in selected],path=str(output),state='sealing',deliveries={},error=None)
+            q['batches'].append(record)
+            for c in selected:c.update(state='sealed',batch_id=identifier)
+            engine.save()
+    for b in q['batches']:
+        if not force and b.get('retry_after',0)>time.time():continue
+        try:
+            if b['state']=='sealing':
+                b['validation']=pack([q['clips'][k] for k in b['clips']],b['path']);b['state']='uploading';engine.save()
+            if b['state']=='uploading':
+                path=Path(b['path']);verify(path)
+                if engine.cfg['upload_28']:
+                    target=Path(engine.cfg['bc_root'])/b['reason']/b['id'];files=manifest(path);token=identity(['dagger-bc',b['id'],files])
+                    receipt=engine.transfer(engine.cfg['training_server'],path,target,files,token)
+                    engine.verify_backup(engine.cfg['training_server'],target,files,token)
+                    b.update(receipt=receipt,proof=dict(server=engine.cfg['training_server'],destination=str(target),files=files,identity=token))
+                    for k in b['clips']:q['clips'][k]['state']='delivered'
+                b['state']='completed';b['error']=None;engine.save()
+            # A previously local-only complete pack may be explicitly delivered
+            # only by its original immutable task with upload_28 enabled.
+        except Exception as error:b['error']=str(error);b['retry_after']=time.time()+30;engine.save()
+
+
+def release_for_batch(engine,keys):
+    """Called only after the mother's own 202/normal/RECAP receipts reverify."""
+    from .retention import release_trees
+    from convest.capture.transfer import verify_tree
+    q=engine.state.get('bc_queue',{});related=[]
+    for b in q.get('batches',[]):
+        if not set(b['clips']).intersection(keys):continue
+        path=Path(b['path']);expected=Path(engine.cfg['local_output'])/'bc-sealed'/engine.root.name/b['reason']/b['id']
+        proof=b.get('proof');destination=Path(engine.cfg['bc_root'])/b['reason']/b['id']
+        if path!=expected or not proof or proof['destination']!=str(destination) or proof['server']!=engine.cfg['training_server']:raise ValueError('BC封包清理凭据不匹配')
+        if proof['identity']!=identity(['dagger-bc',b['id'],proof['files']]):raise ValueError('BC封包清理身份不匹配')
+        engine.verify_backup(proof['server'],destination,proof['files'],proof['identity'])
+        if not b.get('release'):verify(path);verify_tree(path,proof['files'])
+        related.append(b)
+    for b in related:release_trees(engine,b,[Path(b['path'])/d for d in ('data','videos')])
+    shards={piece['path'] for key in keys for piece in q.get('clips',{}).get(key,{}).get('pieces',[])}
+    for shard in shards:
+        entries=[c for c in q['clips'].values() if any(p['path']==shard for p in c['pieces'])]
+        if not entries or any(c['state']!='delivered' for c in entries):continue
+        path=Path(shard)
+        if not path.is_relative_to(Path(engine.cfg['local_output'])/'training'/engine.root.name) or path.parent.name!='BC-v2':raise ValueError('BC暂存清理路径不属于任务')
+        journal=q.setdefault('released_shards',{}).setdefault(shard,{})
+        if not journal.get('release'):verify(path)
+        release_trees(engine,journal,[path/d for d in ('data','videos')])

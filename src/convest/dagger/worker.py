@@ -20,6 +20,7 @@ from .conformance import integrity_evidence, recorder_evidence, OUTPUT_PROFILE
 from .batch import merge,verify_package
 from .export import write_package
 from .config import NATIVE,LEGACY
+from .group_policies import policy,converting,archive_converted
 from .validation import inspect,control_records
 
 
@@ -66,7 +67,7 @@ class Engine:
         self.save()
     def guard(self,item):require_same(item['source'],item['snapshot'])
     def archive(self,item):
-        if not self.cfg['upload_raw']:
+        if not policy(self.cfg,item['group'])['upload']:
             item['raw_state']='disabled';return
         if item['raw_state']=='uploaded' or item.get('raw_retry',0)>time.time():return
         path=Path(item['source'])
@@ -85,7 +86,7 @@ class Engine:
             item.update(raw_state='retry',raw_error=str(error),raw_retry=time.time()+30)
         self.save()
     def convert(self,item):
-        if item['group'] not in ('A','B'):
+        if not policy(self.cfg,item['group'])['convert']:
             item['state']='archive_only';self.save();return
         source_path=Path(item['source'])
         try:
@@ -100,7 +101,7 @@ class Engine:
                             business_validation='NOT_APPLICABLE')
             else:
                 card,enrichment=source.annotation(source_path,self.cfg)
-                report=inspect(source_path,card,effective_annotation=enrichment)
+                report=inspect(source_path,card,effective_annotation=enrichment,allowed_grades=converting(self.cfg))
             evidence=integrity_evidence(source_path,checked)
             compliance=recorder_evidence(source_path,self.root.parent.parent)
             report.update(source_integrity=evidence,format_certification=compliance,output_profile=profile)
@@ -156,7 +157,7 @@ class Engine:
                     write_package(source_path,target,card,purpose=purpose.lower(),cameras=cameras,
                        follow_trim_s=self.cfg['follow_trim_s'],pre_takeover_s=self.cfg['pre_takeover_s'],
                        integrity_report=evidence,conformance_report=compliance,effective_annotation=enrichment,prompt_mode=self.cfg['prompt_mode'],
-                       image_mode=self.cfg['image_mode'],roi=roi_settings)
+                       image_mode=self.cfg['image_mode'],roi=roi_settings,allowed_grades=converting(self.cfg))
                 except ValueError as error:
                     if any(word in str(error) for word in ('no eligible intervention','No eligible frames')):
                         item['excluded'][purpose]=str(error);continue
@@ -185,12 +186,19 @@ class Engine:
             self.state['batches'].append(batch)
             for item in selected:item['batch_id']=batch_id
             self.save();self.finish_batch(batch)
+    def deliver_package(self,batch,key,server,path,destination):
+        if key in batch['deliveries']:return
+        path=Path(path);verify_package(path);files=manifest(path)
+        identity=object_digest(['dagger-batch',batch['id'],key,files])
+        receipt=self.transfer(server,path,destination,files,identity)
+        batch.setdefault('delivery_proofs',{})[key]=dict(server=deepcopy(server),destination=str(destination),files=files,identity=identity)
+        batch['deliveries'][key]=receipt;self.save()
     def finish_batch(self,batch):
         try:
             if batch['state']=='sealing':
                 if self.cfg['output_profile']==NATIVE:
                     from .native_workflow import collect
-                    for group in ('A','B'):
+                    for group in converting(self.cfg):
                         packages=[self.state['items'][key]['outputs']['NATIVE'] for key in batch['members']
                                   if self.state['items'][key]['group']==group and 'NATIVE' in self.state['items'][key]['outputs']]
                         if not packages:continue
@@ -200,7 +208,7 @@ class Engine:
                         collect(packages,output,batch_id=batch['id'],group=group)
                         batch['outputs'][str(relative)]=str(output);self.save()
                 for purpose in ([] if self.cfg['output_profile']==NATIVE else self.cfg['purposes']):
-                    for group in ('A','B'):
+                    for group in converting(self.cfg):
                         packages=[self.state['items'][key]['outputs'][purpose] for key in batch['members']
                                   if self.state['items'][key]['group']==group and purpose in self.state['items'][key]['outputs']]
                         if not packages:continue
@@ -217,15 +225,29 @@ class Engine:
                     group=Path(relative).parts[-2]
                     target=Path(self.cfg['local_output'])/'training'/self.root.name/group/batch['id']
                     self.progress(phase='training_alignment',batch=batch['id'],group=group)
+                    if self.cfg.get('purpose_layout')=='reason-recap-v2':
+                        # normal is independently completed/delivered before any
+                        # BC/RECAP extraction can fail or wait for its own queue.
+                        normal=materialize(local,target,{**self.cfg,'purposes':[]},self.root/(batch['id']+'-'+group+'-normal.log'))['normal']
+                        key=str(Path('normal')/group/batch['id'])
+                        batch.setdefault('training_outputs',{})[key]=str(target/'normal')
+                        batch.setdefault('training_validation',{})[key]=normal;self.save()
+                        if archive_converted(self.cfg):self.deliver_package(batch,'202:'+relative,self.cfg['data_server'],local,Path(self.cfg['lerobot_root'])/relative)
+                        if self.cfg['upload_28']:self.deliver_package(batch,'28:'+key,self.cfg['training_server'],target/'normal',Path(self.cfg['normal_root'])/group/batch['id'])
                     results=materialize(local,target,self.cfg,self.root/(batch['id']+'-'+group+'-training.log'))
                     for variant,result in results.items():
+                        if variant=='_bc_ignored':batch['bc_ignored_reason_rows']=result;self.save();continue
+                        if variant.startswith('BC/'):
+                            from .bc_queue import enqueue
+                            keys=enqueue(self,result['local_path'],group,batch['id'])
+                            batch['bc_clip_keys']=sorted(set(batch.get('bc_clip_keys',[])+keys));self.save();continue
                         key=str(Path(variant)/group/batch['id'])
-                        batch.setdefault('training_outputs',{})[key]=str(target/variant)
+                        batch.setdefault('training_outputs',{})[key]=result.get('local_path',str(target/variant))
                         batch.setdefault('training_validation',{})[key]=result
                     self.save()
             for relative,local in batch['outputs'].items():
                 for role,enabled,target,base in [
-                  ('202',self.cfg['upload_202'],self.cfg['data_server'],self.cfg['lerobot_root']),
+                  ('202',archive_converted(self.cfg),self.cfg['data_server'],self.cfg['lerobot_root']),
                   ('28',self.cfg['upload_28'],self.cfg['training_server'],self.cfg['normal_root'])]:
                     key=role+':'+relative
                     if layered and role=='28':continue
@@ -274,6 +296,9 @@ class Engine:
         manual=(self.root/'flush-request.json').exists()
         self.seal(manual=manual)
         if manual:(self.root/'flush-request.json').unlink(missing_ok=True)
+        if self.cfg.get('purpose_layout')=='reason-recap-v2':
+            from .bc_queue import tick
+            tick(self,force=manual)
         for batch in self.state['batches']:
             self.release_batch(batch)
         self.progress(phase='watching')

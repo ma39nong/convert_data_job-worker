@@ -84,7 +84,7 @@ def pair_interventions(events, *, interrupted):
     return starts, intervals
 
 
-def inspect(episode, task_card, *, effective_annotation=None):
+def inspect(episode, task_card, *, effective_annotation=None,allowed_grades=('A','B')):
     episode = Path(episode).resolve()
     failures, warnings, checks = [], [], {}
     info = json.loads((episode/'episode.json').read_text())
@@ -117,8 +117,8 @@ def inspect(episode, task_card, *, effective_annotation=None):
         quality=info.get('quality')
         if quality is None and (episode/'data_quality.json').exists():
             quality=json.loads((episode/'data_quality.json').read_text())
-        if not quality or quality.get('grade') not in ('A','B'):
-            raise ValueError('质量等级须为 A/B，C/D 或未评级不能训练导出')
+        if not quality or quality.get('grade') not in allowed_grades:
+            raise ValueError('质量等级未启用转换或尚未评级')
         if info.get('recording_error'):
             raise ValueError('录制报错，修复确认前不能训练导出')
         if quality.get('execution',{}).get('outcome')=='FAILED':

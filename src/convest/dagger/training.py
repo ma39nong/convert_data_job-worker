@@ -8,6 +8,8 @@ from fractions import Fraction
 import argparse
 import json
 import uuid
+import shutil
+from types import SimpleNamespace
 import av
 import numpy as np
 import pyarrow as pa
@@ -63,7 +65,7 @@ def lines(path,rows):
 class DatasetWriter:
     def __init__(self,root,fps,variant,tasks):
         self.root=root;self.fps=fps;self.variant=variant;self.tasks=tasks;self.episodes=[];self.stats=[];self.masked_stats=[];self.features={};self.offset=0
-    def add(self,columns,images,provenance):
+    def add(self,columns,images,provenance,video_sources=None):
         n=len(columns['action']);ei=len(self.episodes);columns=dict(columns)
         for key,value in dict(index=np.arange(self.offset,self.offset+n,dtype=np.int64),episode_index=np.full(n,ei,np.int64),frame_index=np.arange(n,dtype=np.int64),timestamp=(np.arange(n)/self.fps).astype(np.float32)).items():columns[key]=value
         for key in list(columns):
@@ -75,6 +77,10 @@ class DatasetWriter:
         t=pq.read_table(dest);t=t.set_column(t.schema.get_field_index('timestamp'),'timestamp',pa.array(columns['timestamp'],type=pa.float32()));pq.write_table(t,dest,compression='zstd')
         writers={};image_audit=[]
         try:
+            if video_sources:
+                for key,(source,shape) in video_sources.items():
+                    target=self.root/f'videos/chunk-{ei//1000:03d}/{key}/episode_{ei:06d}.mp4';target.parent.mkdir(parents=True,exist_ok=True);shutil.copyfile(source,target)
+                    writers[key]=SimpleNamespace(shape=shape,count=n,close=lambda:None)
             for item in images:
                 pixels,audit=item;image_audit.append(audit)
                 for camera,rgb in pixels.items():
@@ -97,15 +103,22 @@ class DatasetWriter:
             selected=columns['dagger.action_mask'];values=columns['action'].astype(np.float64)
             per_dimension=[values[selected[:,g],g] for g in range(58)]
             action_stats={name:[float(fn(v)) if len(v) else default for v in per_dimension] for name,fn,default in [('min',np.min,0.),('max',np.max,0.),('mean',np.mean,0.),('std',np.std,1.)]}
-            action_stats.update(dimension_count=[len(v) for v in per_dimension],count=[n])
-            self.masked_stats.append(dict(episode_index=ei,stats={'action':action_stats,'observation.state':stored_statistics({'observation.state':columns['observation.state']})['observation.state']}))
+            eligible=selected.any(axis=1)
+            action_stats.update(dimension_count=[len(v) for v in per_dimension],count=[int(eligible.sum())])
+            state_stats=stored_statistics({'observation.state':columns['observation.state'][eligible]})['observation.state'] if eligible.any() else dict(min=[0.]*58,max=[0.]*58,mean=[0.]*58,std=[1.]*58,count=[0])
+            self.masked_stats.append(dict(episode_index=ei,stats={'action':action_stats,'observation.state':state_stats}))
         write_json(self.root/f'processing/episode_{ei:06d}.json',{**provenance,'source_timestamp_ns':columns['source_timestamp_ns'].tolist(),'image_audit':image_audit})
         self.offset+=n
     def finish(self,binding,**extra):
         info=dict(codebase_version='v2.1',robot_type='sharpa_dagger',output_profile='dagger_aligned_v1',variant=self.variant,fps=self.fps,total_frames=self.offset,total_episodes=len(self.episodes),total_tasks=len(self.tasks),total_videos=len(self.episodes)*sum(f['dtype']=='video' for f in self.features.values()),total_chunks=(len(self.episodes)+999)//1000,chunks_size=1000,features=self.features,splits={'train':f'0:{len(self.episodes)}'},data_path='data/chunk-{episode_chunk:03d}/episode_{episode_index:06d}.parquet',video_path='videos/chunk-{episode_chunk:03d}/{video_key}/episode_{episode_index:06d}.mp4')
+        if getattr(self,'selection_profile',None):info['selection_profile']=self.selection_profile
         write_json(self.root/'meta/info.json',info);lines(self.root/'meta/episodes.jsonl',self.episodes);lines(self.root/'meta/tasks.jsonl',[dict(task_index=i,task=t) for i,t in enumerate(self.tasks)])
         lines(self.root/'meta/episodes_stats.jsonl',self.stats);write_json(self.root/'meta/stats.json',aggregate_stats(self.stats) if self.stats else {})
         write_json(self.root/'meta/platform_protocol.json',dict(profile='dagger_aligned_v1',variant=self.variant,action_basis='absolute_joint_position',body_parts=[7,22,7,22],action_mask='per_dimension; required for BC/RECAP',action_horizon='clamp to dagger.max_horizon per body part and physical episode end',normalization_stats='meta/dagger_masked_stats.json' if self.variant!='normal' else 'meta/stats.json',source_timestamps='original capture nanoseconds; normal row mapping in processing/episode_*.json'))
+        if getattr(self,'selection_profile',None)=='reason-recap-v2':
+            protocol=json.loads((self.root/'meta/platform_protocol.json').read_text())
+            protocol.update(selection_profile='reason-recap-v2',reason_codes=['F01_early','F02_retry','F03_roll','F04_other'],correction_subtask={0:'none',1:'harvest'},feedback={'values':{'-1':'operator annotated pre-takeover negative','0':'unknown/unlabelled, not negative','1':'accepted human correction'},'known_mask':'dagger.feedback_known','shape':'N x 4 body parts','advantage':'not provided; critic required'},F04='labels retained; not used for actor or critic training',recap_reward_type={0:'step cost -1',1:'terminal success 0',2:'terminal failure, explicit C_fail required',3:'unknown outcome'},recap_clock='complete cleaned normal; one terminal per source recording, not per physical piece')
+            write_json(self.root/'meta/platform_protocol.json',protocol)
         if self.variant!='normal':
             write_json(self.root/'meta/dagger_masked_stats.json',aggregate_stats(self.masked_stats) if self.masked_stats else {})
             lines(self.root/'meta/dagger_episodes_stats.jsonl',self.masked_stats)
@@ -132,8 +145,8 @@ def verify(root):
         for prefix in ('bc.','recap.') if info['variant']=='normal' else ('dagger.',):
             mask=np.asarray(c[prefix+'action_mask'],bool);weight=np.asarray(c[prefix+'action_weight']);h=np.asarray(c[prefix+'max_horizon'])
             if mask.shape!=(n,58) or not np.array_equal(weight>0,mask) or np.any(h>(n-np.arange(n))[:,None]):raise ValueError('Invalid training mask/horizon')
-            if info['variant']!='normal' and (not np.array_equal(np.diff(p['parent_rows']),np.ones(n-1,dtype=int)) or len(set(c['dagger.boundary']))!=1):raise ValueError('Purpose segment crosses a gap or boundary')
-            if info['variant']!='normal' and not mask.any(axis=1).all():raise ValueError('Unselected rows in purpose dataset')
+            if (info['variant']=='BC' or (info['variant']!='normal' and info.get('selection_profile')!='reason-recap-v2')) and (not np.array_equal(np.diff(p['parent_rows']),np.ones(n-1,dtype=int)) or len(set(c['dagger.boundary']))!=1):raise ValueError('Purpose segment crosses a gap or boundary')
+            if (info['variant']=='BC' or (info['variant']!='normal' and info.get('selection_profile')!='reason-recap-v2')) and not mask.any(axis=1).all():raise ValueError('Unselected rows in purpose dataset')
         for key,f in info['features'].items():
             if f['dtype']!='video':continue
             with av.open(str(root/f'videos/chunk-{ei//1000:03d}/{key}/episode_{ei:06d}.mp4')) as movie:
@@ -147,12 +160,12 @@ def verify(root):
     return dict(status='PASSED',variant=info['variant'],fps=fps,episodes=len(entries),frames=offset)
 
 
-def build_normal(source,output,fps):
+def build_normal(source,output,fps,*,clean_recording_edges=False):
     from .native_workflow import verify as native_verify
     source=Path(source);output=Path(output);native_verify(source);binding=digest(source/'checksums.sha256')
     if output.exists():
         result=verify(output);p=json.loads((output/'processing/lineage.json').read_text())
-        if p['parent_checksums_sha256']!=binding or result['fps']!=fps:raise ValueError('Existing normal source/rate differs')
+        if p['parent_checksums_sha256']!=binding or result['fps']!=fps or p.get('clean_recording_edges',False)!=clean_recording_edges:raise ValueError('Existing normal source/rate differs')
         return result
     if fps not in RATES:raise ValueError('Training rate must be 10, 20 or 30Hz')
     stage=output.with_name('.'+output.name+'-'+uuid.uuid4().hex+'.partial');stage.mkdir(parents=True)
@@ -164,7 +177,7 @@ def build_normal(source,output,fps):
             import torch
             torch.set_num_threads(4)
         for ei,child in enumerate(loader.index['training_episodes']):
-            bc=loader.sample_episode(ei,purpose='bc',fps=fps);recap=loader.sample_episode(ei,purpose='recap',fps=fps)
+            bc=loader.sample_episode(ei,purpose='bc',fps=fps,clean_recording_edges=clean_recording_edges);recap=loader.sample_episode(ei,purpose='recap',fps=fps,clean_recording_edges=clean_recording_edges)
             if loader.lineage[child['source_episode_uid']]['episode'].get('task_result')=='unknown':
                 recap['dagger.action_mask'][:]=False;recap['dagger.action_weight'][:]=0
                 recap['dagger.max_horizon'][:]=0;recap['dagger.excluded'][:]=True
@@ -183,15 +196,20 @@ def build_normal(source,output,fps):
             stamps=np.asarray([t for t,_ in control['contexts']],np.int64);indices=np.searchsorted(stamps,cols['source_timestamp_ns'],side='right')-1
             tokens=[json.dumps([c.get('stage'),c.get('generation'),c.get('intervention_id')],sort_keys=True) for _,c in control['contexts']]
             registry=list(dict.fromkeys(tokens));cols['dagger.boundary']=np.asarray([registry.index(tokens[i]) for i in indices],np.int64)
+            from .purpose_rules import signals
+            sig=signals(cols['source_timestamp_ns'],control,loader.lineage[uid]['episode'],loader.load_plan.get('pre_takeover_s',1.))
+            for key,value in sig.items():cols['dagger.'+key]=value
+            context_ref=f'processing/sources/{uid}.json'
+            write_json(stage/context_ref,dict(episode=loader.lineage[uid]['episode'],control=control))
             valid=cols.pop('dagger.normal_available')
             for start,end in ranges(cols,valid,fps):
                 sub={k:v[start:end] for k,v in cols.items()};rows=list(range(start,end))
                 def images():
                     for row in rows:
                         obs=loader.observation(ei,recap,row,preprocess=True);yield obs['images'],obs['image_audit']
-                writer.add(sub,images(),dict(source_episode_uid=uid,native_dataset_fingerprint=json.loads((loader.root/'meta/platform_manifest.json').read_text())['dataset_fingerprint'],native_child=ei,parent_rows=rows))
+                writer.add(sub,images(),dict(source_episode_uid=uid,native_dataset_fingerprint=json.loads((loader.root/'meta/platform_manifest.json').read_text())['dataset_fingerprint'],native_child=ei,parent_rows=rows,context_ref=context_ref,task_result=loader.lineage[uid]['episode'].get('task_result','unknown'),pre_takeover_s=loader.load_plan.get('pre_takeover_s',1.)))
     if not writer.offset:raise ValueError('No aligned normal frames')
-    result=writer.finish(binding,source=str(source.resolve()))
+    result=writer.finish(binding,source=str(source.resolve()),clean_recording_edges=clean_recording_edges)
     native_verify(source)
     if digest(source/'checksums.sha256')!=binding:raise ValueError('Native source changed')
     output.parent.mkdir(parents=True,exist_ok=True);stage.rename(output);return result
@@ -234,19 +252,28 @@ def derive(normal,output,purpose):
     output.parent.mkdir(parents=True,exist_ok=True);stage.rename(output);return result
 
 
-def build(source,output,fps,purposes):
-    output=Path(output);result={'normal':build_normal(source,output/'normal',fps)}
-    for purpose in purposes:result[purpose]=derive(output/'normal',output/purpose,purpose)
+def build(source,output,fps,purposes,layout='legacy-v1'):
+    output=Path(output);result={'normal':build_normal(source,output/'normal',fps,clean_recording_edges=layout=='reason-recap-v2')}
+    for purpose in purposes:
+        if layout=='reason-recap-v2':
+            from .purposes_v2 import derive_v2
+            result[purpose]=derive_v2(output/'normal',output/(purpose+'-v2'),purpose)
+        else:result[purpose]=derive(output/'normal',output/purpose,purpose)
     return result
 
 
 if __name__=='__main__':
     p=argparse.ArgumentParser();p.add_argument('source',type=Path);p.add_argument('--out',type=Path,required=True)
     p.add_argument('--fps',type=int,choices=RATES);p.add_argument('--purposes',nargs='*',choices=['BC','RECAP'],default=[])
+    p.add_argument('--layout',choices=['legacy-v1','reason-recap-v2'],default='legacy-v1')
     p.add_argument('--from-normal',action='store_true',help='Extract selected purposes from an existing normal, without native/MCAP access')
     a=p.parse_args()
-    if a.from_normal:result={v:derive(a.source,a.out/v,v) for v in a.purposes}
+    if a.from_normal:
+        if a.layout=='reason-recap-v2':
+            from .purposes_v2 import derive_v2
+            result={v:derive_v2(a.source,a.out/(v+'-v2'),v) for v in a.purposes}
+        else:result={v:derive(a.source,a.out/v,v) for v in a.purposes}
     else:
         if a.fps is None:p.error('--fps is required when building normal')
-        result=build(a.source,a.out,a.fps,a.purposes)
+        result=build(a.source,a.out,a.fps,a.purposes,a.layout)
     print(json.dumps(result))

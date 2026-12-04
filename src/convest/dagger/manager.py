@@ -80,6 +80,7 @@ class Manager:
                     if item['state']=='needs_fix':item['state']='ready'
                     item['raw_retry']=0
                 for batch in state.get('batches',[]):batch['retry_after']=0
+                for batch in state.get('bc_queue',{}).get('batches',[]):batch['retry_after']=0
                 write_json(root/'state.json',state)
             return self.start()
     def snapshot(self):
@@ -91,7 +92,7 @@ class Manager:
             volume=next(p for p in (output,*output.parents) if p.is_dir())
             disk=shutil.disk_usage(volume)
             return dict(trial_report=read(self.root/'local-trial-report.json'),disk=dict(free=disk.free,total=disk.total),settings=self.settings,runtime=self.status(),progress=read(root/'progress.json',{}) if root else {},
-                items=items,batches=state.get('batches',[]),pending=sum(i['state']=='converted' and not i.get('batch_id') for i in items))
+                items=items,batches=state.get('batches',[]),bc_queue=state.get('bc_queue',{}),pending=sum(i['state']=='converted' and not i.get('batch_id') for i in items))
     def logs(self):
         root=self.current()
         if not root:return ''

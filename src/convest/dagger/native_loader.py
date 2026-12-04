@@ -89,7 +89,7 @@ class NativeLoader:
         return self._recap[key][episode_index]
 
     def _sample_episode(self, episode_index, *, purpose='bc', fps=30, clean_idle=True,
-                       follow_trim_s=.3, pre_takeover_s=1., latest_round=None, auto_weight=.3, prompt_mode='stage'):
+                       follow_trim_s=.3, pre_takeover_s=1., latest_round=None, auto_weight=.3, prompt_mode='stage',clean_recording_edges=False):
         """Use the existing DAgger eligibility and freshness settings at load time."""
         child = self.index['training_episodes'][episode_index]
         uid = child['source_episode_uid']
@@ -117,7 +117,7 @@ class NativeLoader:
                 rows = streams[output_topic(group).replace('/action/command', '/state/joints')]
                 arms.append((np.asarray([t for t, _ in rows], np.int64),
                              np.asarray([v for _, v in rows]), list(GROUPS[group][1])))
-            report = inspect(arms, origin)
+            report = inspect(arms, origin, include_edges=clean_recording_edges)
             cuts = [(int(r['start_ns']) - origin, int(r['end_ns']) - origin) for r in report['runs']]
         mapping = TimeMap(origin, cuts)
         # Construct the integer nanosecond clock without float timestamp rounding.

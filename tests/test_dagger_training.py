@@ -67,7 +67,7 @@ def test_config_migrates_old_runs_and_isolates_new_rate(tmp_path):
 @pytest.mark.parametrize('purposes',[[],['BC'],['BC','RECAP']])
 def test_native_archive_goes_only_to_202_and_derivatives_only_to_28(tmp_path,monkeypatch,purposes):
  from convest.dagger import worker,training_delivery
- cfg=config.defaults();cfg.update(local_output=str(tmp_path/'out'),upload_raw=False,purposes=purposes)
+ cfg=config.defaults();cfg['purpose_layout']='legacy-v1';cfg.update(local_output=str(tmp_path/'out'),upload_raw=False,purposes=purposes)
  e=Engine(tmp_path/'run',cfg);archive=tmp_path/'native';archive.mkdir();(archive/'proof').write_text('original')
  calls=[]
  def materialize(source,target,cfg,log):
@@ -93,7 +93,7 @@ def test_native_archive_goes_only_to_202_and_derivatives_only_to_28(tmp_path,mon
 
 def test_delivery_failure_keeps_completed_receipts_and_local_packages(tmp_path,monkeypatch):
  from convest.dagger import worker,training_delivery
- cfg=config.defaults();cfg.update(local_output=str(tmp_path/'out'),upload_raw=False)
+ cfg=config.defaults();cfg['purpose_layout']='legacy-v1';cfg.update(local_output=str(tmp_path/'out'),upload_raw=False)
  e=Engine(tmp_path/'run',cfg);a=tmp_path/'native';a.mkdir();(a/'proof').write_text('original')
  def make(source,target,cfg,log):
   for v in ['normal','BC','RECAP']:
@@ -119,7 +119,7 @@ def test_layered_cleanup_checks_all_four_destinations_before_any_delete(tmp_path
  from convest.capture.transfer import manifest
  from convest.config import digest
  from convest.dagger.common import write_json
- cfg=config.defaults();cfg.update(local_output=str(tmp_path/'local'))
+ cfg=config.defaults();cfg['purpose_layout']='legacy-v1';cfg.update(local_output=str(tmp_path/'local'))
  e=Engine(tmp_path/'run',cfg);b=dict(id='batch',state='completed',members=['one'],outputs={},training_outputs={},deliveries={},delivery_proofs={})
  def package(p,kind):
   for d in ('data','videos','streams') if kind=='native' else ('data','videos'):

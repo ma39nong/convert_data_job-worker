@@ -13,6 +13,7 @@ class IdleConfig:
     position_tolerance_rad: float = 1e-4
     motion_window_s: float = 0.1
     stationary_frames: int = 3  # Trigger only when the run has MORE frames.
+    preserve_recording_edges: bool = True  # Ordinary/historical default; explicit DAgger full cleaning may disable.
     max_gap_factor: float = 3.0
     max_pair_skew_ms: float | None = None  # auto: 1.5 times the slower arm period (causal age)
 
@@ -68,7 +69,7 @@ def detect_runs(times, positions, valid, config):
         # Both endpoints must lie inside this fully observed valid block. Never
         # extend a cut into a missing/non-finite/stale frame or join across it.
         if (bounded_left and start is not None and stop-start > config.stationary_frames
-                and stop < count and future_motion[stop]):
+                and (not config.preserve_recording_edges or stop < count and future_motion[stop])):
             a, b = int(times[start+1]), int(times[stop-1])
             if a < b:
                 cuts.append((a, b, stop-start))
@@ -86,14 +87,14 @@ def detect_runs(times, positions, valid, config):
             # motion has established an internal hold, independently observed
             # quiet portions after the barrier may end at the next motion or
             # barrier. Recording-leading quiet portions remain protected.
-            bounded_left = not stationary[i] or seen_motion
+            bounded_left = not config.preserve_recording_edges or not stationary[i] or seen_motion
             seen_motion |= not stationary[i]
             continue
         if stationary[i]:
             continue
         close_run(i)
         start, bounded_left, seen_motion = i, True, True
-    # No final flush: preserve the recording-trailing hold as before.
+    if not config.preserve_recording_edges:close_run(count)
     return cuts
 
 
@@ -134,8 +135,8 @@ def inspect_streams(arms,start_ns,config=None):
         'time_basis': 'bag_record_timestamp', 'pairing': 'causal_past_state',
         'max_pair_skew_ns': max_skew, 'motion_window_s': config.motion_window_s,
         'frames': len(times), 'invalid_frames': int((~valid).sum()),
-        'edge_policy': 'preserve_observed_internal_subruns_at_invalid_barriers_keep_first_and_last',
-        'invalid_frame_policy': 'never_bridge; preserve_independently_observed_quiet_subruns; protect_recording_edges',
+        'edge_policy': 'preserve_observed_internal_subruns_at_invalid_barriers_keep_first_and_last' if config.preserve_recording_edges else 'remove_all_confirmed_quiet_runs_including_observed_edges',
+        'invalid_frame_policy': 'never_bridge; require complete valid observation windows',
         'arms': {topic: {'frames': len(a[0]), 'joint_names': a[2],
                         'median_period_ns': period, 'median_hz': 1e9/period,
                         'p99_period_ns': int(np.percentile(np.diff(a[0]), 99))}

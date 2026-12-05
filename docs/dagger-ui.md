@@ -322,6 +322,8 @@ ROI 裁剪方式在界面显示为“右手持串与番茄区域”。`in_hand11
 
 ### BC 完整接管样本与封包
 
+运维需要等待整批新版全部交付后再清理时，可在绑定原任务 spec SHA256 的 `cleanup-policy.json` 中设置 `defer_cleanup: true`。该开关同时暂缓本机原包副本与批次载荷的释放，上传、校验和转换继续进行；外部交付验收通过后解除暂缓，仍须通过原有逐项回读、内容一致性和持久化清理凭据检查。开关不修改任务规格或队列；非布尔值视为无效策略并保留本机数据。
+
 一次接管（来源 episode UID + intervention_id）对应一条 BC LeRobot episode。normal 的物理子段、静止裁剪与控制边界不会增加 BC episode 数；只合并同一次接管已有的有效人工纠正行，不恢复清洗删除的数据、不补帧。原始时间、粗阶段、任务索引及每段 normal 行映射保存在 processing/episode_*.json 的 bc_source_segments 等字段。各内部边界仍截断 dagger.max_horizon，禁止动作窗口跨静止切口、断档或控制边界。normal 按来源录制合成一条完整 episode，RECAP 保留该完整轨迹与逐帧反馈。
 
 early、retry、roll 按采集日期分别累计，默认每 20 次完整接管封为一个 LeRobot 包（即 20 条 BC episode），不足 20 次在收尾时封包。旧待封队列的多个碎段按同一 correction_uid 合为一条，队列键和计数不变；已封存/上传的包保持原样，不自动重写。

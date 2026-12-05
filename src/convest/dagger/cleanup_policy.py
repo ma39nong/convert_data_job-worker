@@ -13,6 +13,7 @@ def load(root):
         if not isinstance(value,dict):raise ValueError('invalid policy')
         if (value.get('schema')!='dagger.cleanup.v1' or type(value.get('delete_downloaded_inputs'))is not bool
                 or type(value.get('resume_current_queue'))is not bool
+                or type(value.get('defer_cleanup',False))is not bool
                 or value.get('spec_sha256')!=digest(root/'spec.json')):
             raise ValueError('invalid binding')
         return value

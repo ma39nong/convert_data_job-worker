@@ -33,6 +33,34 @@ def test_only_input_deletion_is_a_retention_change():
     assert not cleanup_policy.same_processing(old,new)
 
 
+def test_explicit_hold_keeps_completed_raw_and_products_until_released(tmp_path):
+    from test_dagger_retention import setup
+    from convest.dagger.retention import effective_policy
+    policies={g:dict(upload=True,convert=g in 'AB',delete_raw=True)for g in 'ABCD'}
+    e,raw,_,_=setup(tmp_path,batch_size=1,group_policies=policies)
+    enable(e.root,e.cfg)
+    hold=cleanup_policy.load(e.root);hold['defer_cleanup']=True
+    write_json(e.root/'cleanup-policy.json',hold)
+    before=deepcopy(e.cfg)
+    e.tick();e.tick()
+    item=next(iter(e.state['items'].values()));batch=e.state['batches'][0]
+    assert batch['state']=='completed' and raw.exists()
+    assert not effective_policy(e,'A')['delete_raw']
+    assert not item.get('release') and not batch.get('release')
+    assert all((Path(p)/'data').is_dir()for p in batch['outputs'].values())
+    hold['defer_cleanup']=False;write_json(e.root/'cleanup-policy.json',hold)
+    e.tick()
+    assert not raw.exists() and item['release']['status']=='released'
+    assert batch['release']['status']=='released' and e.cfg==before
+
+
+def test_invalid_hold_cannot_enable_cleanup(tmp_path):
+    enable(tmp_path,config.defaults())
+    value=cleanup_policy.load(tmp_path);value['defer_cleanup']='false'
+    write_json(tmp_path/'cleanup-policy.json',value)
+    with pytest.raises(ValueError,match='清理策略'):cleanup_policy.load(tmp_path)
+
+
 @pytest.mark.parametrize('corrupt_backup',[False,True])
 def test_opt_in_retains_queue_and_releases_only_after_verification(tmp_path,corrupt_backup):
     from test_dagger_retention import setup

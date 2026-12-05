@@ -17,6 +17,7 @@ from .cleanup_policy import load as cleanup_policy
 def effective_policy(engine,group):
     p=dict(policy(engine.cfg,group));cleanup=cleanup_policy(engine.root)
     if cleanup and cleanup['delete_downloaded_inputs']:p['delete_raw']=p['upload']
+    if cleanup and cleanup.get('defer_cleanup'):p['delete_raw']=False
     return p
 
 
@@ -129,6 +130,8 @@ def release_raw(engine,item):
 
 def release_batch(engine,batch):
     if batch.get('release',{}).get('status')=='released' or batch['state']!='completed':return
+    cleanup=cleanup_policy(engine.root)
+    if cleanup and cleanup.get('defer_cleanup'):return
     cfg=engine.cfg
     # A local-only run must remain inspectable. Both destinations are required.
     if not (archive_converted(cfg) and cfg['upload_28']):return

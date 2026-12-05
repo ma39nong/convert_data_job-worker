@@ -30,7 +30,10 @@ def ranges(columns,valid,fps):
     stamps=columns['source_timestamp_ns'];tokens=columns['dagger.boundary']
     for i in range(len(valid)+1):
         boundary=i==len(valid) or not valid[i]
-        if i and i<len(valid):boundary |= (stamps[i]-stamps[i-1]>1_500_000_000/fps or tokens[i]!=tokens[i-1])
+        if i and i<len(valid):
+            boundary |= (stamps[i]-stamps[i-1]>1_500_000_000/fps or tokens[i]!=tokens[i-1])
+            if 'dagger.normal_segment_id' in columns:
+                boundary |= columns['dagger.normal_segment_id'][i]!=columns['dagger.normal_segment_id'][i-1]
         if start is not None and boundary:
             yield start,i;start=None
         if i<len(valid) and valid[i] and start is None:start=i
@@ -140,6 +143,9 @@ def verify(root):
         if not np.array_equal(np.asarray(c['timestamp'],np.float32),(np.arange(n)/fps).astype(np.float32)):raise ValueError('Aligned training clock mismatch')
         p=json.loads((root/f'processing/episode_{ei:06d}.json').read_text())
         if p['source_timestamp_ns']!=c['source_timestamp_ns'] or len(p['parent_rows'])!=n:raise ValueError('Missing source row mapping')
+        if info['variant']=='normal' and p.get('normal_episode_unit')=='source_recording_v1':
+            from .recording import verify_recording
+            verify_recording(c,p,n)
         for key in ('action','observation.state'):
             v=np.asarray(c[key]);assert v.shape==(n,58) and np.isfinite(v).all()
         for prefix in ('bc.','recap.') if info['variant']=='normal' else ('dagger.',):
@@ -174,7 +180,9 @@ def build_normal(source,output,fps,*,clean_recording_edges=False):
     stage=output.with_name('.'+output.name+'-'+uuid.uuid4().hex+'.partial');stage.mkdir(parents=True)
     members=json.loads((source/'native_collection.json').read_text())['members'] if (source/'native_collection.json').exists() else [dict(path='.')]
     tasks=[];writer=DatasetWriter(stage,fps,'normal',tasks)
+    written_uids=set()
     for member in members:
+        recordings={}
         loader=NativeLoader(source/member['path']);loader.load_plan['purposes']=['BC','RECAP']
         if loader.load_plan.get('image_mode')=='four':
             import torch
@@ -208,12 +216,18 @@ def build_normal(source,output,fps,*,clean_recording_edges=False):
             valid=cols.pop('dagger.normal_available')
             for start,end in ranges(cols,valid,fps):
                 sub={k:v[start:end] for k,v in cols.items()};rows=list(range(start,end))
-                def images():
+                def images(loader=loader,ei=ei,recap=recap,rows=rows):
                     for row in rows:
                         obs=loader.observation(ei,recap,row,preprocess=True);yield obs['images'],obs['image_audit']
-                writer.add(sub,images(),dict(source_episode_uid=uid,native_dataset_fingerprint=json.loads((loader.root/'meta/platform_manifest.json').read_text())['dataset_fingerprint'],native_child=ei,parent_rows=rows,context_ref=context_ref,task_result=loader.lineage[uid]['episode'].get('task_result','unknown'),pre_takeover_s=loader.load_plan.get('pre_takeover_s',1.)))
+                provenance=dict(source_episode_uid=uid,native_dataset_fingerprint=json.loads((loader.root/'meta/platform_manifest.json').read_text())['dataset_fingerprint'],native_child=ei,parent_rows=rows,context_ref=context_ref,task_result=loader.lineage[uid]['episode'].get('task_result','unknown'),pre_takeover_s=loader.load_plan.get('pre_takeover_s',1.))
+                recordings.setdefault(uid,[]).append((sub,provenance,images))
+        from .recording import assemble
+        for uid,parts in recordings.items():
+            if uid in written_uids:raise ValueError('Duplicate source recording across native members')
+            columns,provenance,images=assemble(parts)
+            writer.add(columns,images,provenance);written_uids.add(uid)
     if not writer.offset:raise ValueError('No aligned normal frames')
-    result=writer.finish(binding,source=str(source.resolve()),clean_recording_edges=clean_recording_edges)
+    result=writer.finish(binding,source=str(source.resolve()),clean_recording_edges=clean_recording_edges,normal_episode_unit='source_recording_v1')
     native_verify(source)
     if digest(source/'checksums.sha256')!=binding:raise ValueError('Native source changed')
     output.parent.mkdir(parents=True,exist_ok=True);stage.rename(output);return result

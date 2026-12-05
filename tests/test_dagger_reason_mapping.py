@@ -118,7 +118,8 @@ def test_native_mother_to_normal_bc_recap_without_stage_labels(tmp_path,monkeypa
  native_workflow.checksums(bundle)
  # This synthesized fixture tests conversion, not recorder certification; no production audit is bypassed.
  monkeypatch.setattr(native_workflow,'verify',native_workflow.verify_tree)
- normal=tmp_path/'normal';assert build_normal(bundle,normal,10)['frames']>0
+ normal=tmp_path/'normal';result=build_normal(bundle,normal,10)
+ assert result['frames']>0 and result['episodes']==1
  for purpose in ['BC','RECAP']:
   root=tmp_path/purpose;result=derive_v2(normal,root,purpose)
   for entry in result['outputs'].values():

@@ -46,6 +46,8 @@ def verify_segments(c,p,n,fps):
             raise ValueError('Invalid BC source coverage')
         if not np.array_equal(np.diff(rows),np.ones(b-a-1,dtype=int)) or len(set(c['dagger.boundary'][a:b]))!=1 or np.any(np.diff(stamps[a:b])>1_500_000_000/fps):
             raise ValueError('BC source segment crosses a gap or boundary')
+        if 'dagger.normal_segment_id' in c and len(set(c['dagger.normal_segment_id'][a:b]))!=1:
+            raise ValueError('BC source segment crosses normal boundary')
         h=np.asarray(c['dagger.max_horizon'][a:b])
         if np.any(h>(b-np.arange(a,b))[:,None]):raise ValueError('BC horizon crosses internal boundary')
         parents.extend(rows);offset=b

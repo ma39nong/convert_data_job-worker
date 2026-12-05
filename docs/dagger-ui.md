@@ -247,7 +247,7 @@ GUI新增已核验样包预览入口，可切换5条录制的15路真实原生�
 DAgger 分层训练输出（本机生成后交付）：
 
 - 新建原生任务默认生成 normal，并按所选10/20/30Hz实际保存数值和视频；原生母本仍只交付202。
-- normal保存清洗、对齐后完整有效过程，包含两种用途的动作掩码、权重与边界。静止切口、相机断档及阶段/接管边界不拼接。
+- normal保存清洗、对齐后完整有效过程，每次录制对应一条episode，包含两种用途的动作掩码、权重与边界。静止切口、相机断档及阶段/接管边界保留在逐帧标签与来源映射中，动作窗口不跨边界。
 - 从已落盘normal提取BC/RECAP。只有至少一个身体部位参与对应监督的行才进入用途成品；无监督间隙从数值及视频中一起裁掉，独立片段重新编号和计时，保留normal片段/行及原始纳秒时间映射。
 - BC保留部位掩码，RECAP的剩余有效步数按原录制跨片段重算；动作窗口在新片段末尾截断。无对应有效片段时记录明确的0段成品，不捏造样本。
 - 28分别使用可编辑normal/BC/RECAP根目录，其后按新布局接采集日期/类别/来源范围包名，BC接采集日期/原因码/来源范围包名，不自动增加Hz层级，不生成speedup。切换频率时由用户选择目标目录，来源或频率不同的已有成品不覆盖。
@@ -322,6 +322,11 @@ ROI 裁剪方式在界面显示为“右手持串与番茄区域”。`in_hand11
 
 ### BC 完整接管样本与封包
 
-一次接管（来源 episode UID + intervention_id）对应一条 BC LeRobot episode。normal 的物理子段、静止裁剪与控制边界不会增加 BC episode 数；只合并同一次接管已有的有效人工纠正行，不恢复清洗删除的数据、不补帧。原始时间、粗阶段、任务索引及每段 normal 行映射保存在 processing/episode_*.json 的 bc_source_segments 等字段。各内部边界仍截断 dagger.max_horizon，禁止动作窗口跨静止切口、断档或控制边界。normal 与 RECAP 的输出规则不变。
+一次接管（来源 episode UID + intervention_id）对应一条 BC LeRobot episode。normal 的物理子段、静止裁剪与控制边界不会增加 BC episode 数；只合并同一次接管已有的有效人工纠正行，不恢复清洗删除的数据、不补帧。原始时间、粗阶段、任务索引及每段 normal 行映射保存在 processing/episode_*.json 的 bc_source_segments 等字段。各内部边界仍截断 dagger.max_horizon，禁止动作窗口跨静止切口、断档或控制边界。normal 按来源录制合成一条完整 episode，RECAP 保留该完整轨迹与逐帧反馈。
 
 early、retry、roll 按采集日期分别累计，默认每 20 次完整接管封为一个 LeRobot 包（即 20 条 BC episode），不足 20 次在收尾时封包。旧待封队列的多个碎段按同一 correction_uid 合为一条，队列键和计数不变；已封存/上传的包保持原样，不自动重写。
+
+
+### 完整 normal / RECAP episode
+
+训练 normal 按 source_episode_uid 归并：一次原始录制清洗、对齐后的全部有效行存成一条 LeRobot episode，阶段、执行代次与接管变化不再增加 episode 数。来源原生子段及其行映射保存在 normal_source_segments；dagger.normal_segment_id 标明内部连续区间，bc/recap.max_horizon 仍在各区间内截断。原始纳秒时间严格递增，视频与数值逐帧对应，不插值、不补回删除或无效行。RECAP 保留 normal 的全部行、视频与来源录制边界，一次录制只有一个终止标记；BC 从 normal 提取每次接管，按原因归类，同一次接管即使跨内部连续区间也只生成一条 BC episode。已发布旧包保持原样，新规则仅用于更新后新生成的数据。

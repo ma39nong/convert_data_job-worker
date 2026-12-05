@@ -318,3 +318,10 @@ ROI 裁剪方式在界面显示为“右手持串与番茄区域”。`in_hand11
 ### 当前界面仅保留两种指令来源
 
 日常选项仅“按接管原因标注（默认）”和“整任务指令（无需阶段标注）”。GUI不再显示stage历史模式或recorded采集原指令模式；旧settings使用这两项时，编辑界面按reason默认模式加载，点击保存后用于后续新处理。磁盘旧settings不会仅因打开界面被改写，历史spec/load_plan和封存成品仍按原模式由底层兼容读取，不重写旧数据。
+
+
+### BC 完整接管样本与封包
+
+一次接管（来源 episode UID + intervention_id）对应一条 BC LeRobot episode。normal 的物理子段、静止裁剪与控制边界不会增加 BC episode 数；只合并同一次接管已有的有效人工纠正行，不恢复清洗删除的数据、不补帧。原始时间、粗阶段、任务索引及每段 normal 行映射保存在 processing/episode_*.json 的 bc_source_segments 等字段。各内部边界仍截断 dagger.max_horizon，禁止动作窗口跨静止切口、断档或控制边界。normal 与 RECAP 的输出规则不变。
+
+early、retry、roll 按采集日期分别累计，默认每 20 次完整接管封为一个 LeRobot 包（即 20 条 BC episode），不足 20 次在收尾时封包。旧待封队列的多个碎段按同一 correction_uid 合为一条，队列键和计数不变；已封存/上传的包保持原样，不自动重写。

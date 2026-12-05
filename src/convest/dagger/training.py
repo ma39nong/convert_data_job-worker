@@ -145,7 +145,10 @@ def verify(root):
         for prefix in ('bc.','recap.') if info['variant']=='normal' else ('dagger.',):
             mask=np.asarray(c[prefix+'action_mask'],bool);weight=np.asarray(c[prefix+'action_weight']);h=np.asarray(c[prefix+'max_horizon'])
             if mask.shape!=(n,58) or not np.array_equal(weight>0,mask) or np.any(h>(n-np.arange(n))[:,None]):raise ValueError('Invalid training mask/horizon')
-            if (info['variant']=='BC' or (info['variant']!='normal' and info.get('selection_profile')!='reason-recap-v2')) and (not np.array_equal(np.diff(p['parent_rows']),np.ones(n-1,dtype=int)) or len(set(c['dagger.boundary']))!=1):raise ValueError('Purpose segment crosses a gap or boundary')
+            if info['variant']=='BC' and p.get('bc_episode_unit')=='complete_intervention_v1':
+                from .bc_intervention import verify_segments
+                verify_segments(c,p,n,fps)
+            elif (info['variant']=='BC' or (info['variant']!='normal' and info.get('selection_profile')!='reason-recap-v2')) and (not np.array_equal(np.diff(p['parent_rows']),np.ones(n-1,dtype=int)) or len(set(c['dagger.boundary']))!=1):raise ValueError('Purpose segment crosses a gap or boundary')
             if (info['variant']=='BC' or (info['variant']!='normal' and info.get('selection_profile')!='reason-recap-v2')) and not mask.any(axis=1).all():raise ValueError('Unselected rows in purpose dataset')
         for key,f in info['features'].items():
             if f['dtype']!='video':continue

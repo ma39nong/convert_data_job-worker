@@ -10,6 +10,7 @@ from .common import write_json,digest
 from .training import DatasetWriter,verify
 from .purposes_v2 import rows,videos,PROFILE
 from . import directory_layout as layout
+from .bc_intervention import combine
 
 
 def enqueue(engine,shard,group,source_batch):
@@ -43,6 +44,7 @@ def pack(clips,output):
         return result
     stage=output.with_name('.'+output.name+'-'+uuid.uuid4().hex+'.partial');stage.mkdir(parents=True);tasks=[];writer=None
     for clip in clips:
+        parts=[]
         for piece in clip['pieces']:
             root=Path(piece['path']);verify(root)
             if digest(root/'checksums.sha256')!=piece['checksums_sha256']:raise ValueError('BC staging clip changed')
@@ -53,7 +55,17 @@ def pack(clips,output):
             writer.reason_codes=sorted(set(getattr(writer,'reason_codes',[]))|set(json.loads((root/'meta/platform_protocol.json').read_text()).get('reason_codes',[])))
             if writer.fps!=info['fps']:raise ValueError('BC pack cannot mix rates')
             ei=piece['episode_index'];c=rows(root,ei,info);p=json.loads((root/f'processing/episode_{ei:06d}.json').read_text());c['task_index']=np.asarray([tasks.index(local[int(i)]) for i in c['task_index']],np.int64)
-            n=len(c['action']);writer.add(c,iter([(dict(),a) for a in p['image_audit']]),{**p,**{k:clip[k] for k in ('recording_date','episode_number') if k in clip},'quality_grade':clip['group'],'staging_parent':str(root),'staging_episode_index':ei},video_sources=videos(root,ei,info))
+            proof={**p,**{k:clip[k] for k in ('recording_date','episode_number') if k in clip},'quality_grade':clip['group'],'staging_parent':str(root),'staging_episode_index':ei}
+            from .purposes_v2 import cut_images
+            images=lambda root=root,ei=ei,info=info,p=p:cut_images(root,ei,info,0,len(p['image_audit']),p['image_audit'])
+            parts.append((c,proof,images))
+        parts.sort(key=lambda part:int(part[0]['source_timestamp_ns'][0]))
+        c,proof,images=combine(parts)
+        if len(parts)==1:
+            root=Path(clip['pieces'][0]['path']);ei=clip['pieces'][0]['episode_index']
+            writer.add(c,iter([(dict(),a) for a in parts[0][1]['image_audit']]),proof,video_sources=videos(root,ei,info))
+        else:
+            writer.add(c,images,proof)
     if writer is None:raise ValueError('Empty BC pack')
     result=writer.finish(binding,reason_code=clips[0]['reason'],correction_count=len(clips),correction_uids=[c['correction_uid'] for c in clips],selection='independent reason pack')
     output.parent.mkdir(parents=True,exist_ok=True);stage.rename(output);return result

@@ -11,6 +11,7 @@ from .native_workflow import verify_tree
 from .common import digest,write_json
 from .purpose_rules import signals,annotations,REASONS,OTHER
 from .stages import templates
+from .bc_intervention import combine
 from .annotation_policy import reason_mapping,reason_id,STAGE_IDS
 
 PROFILE='reason-recap-v2'
@@ -124,7 +125,7 @@ def derive_v2(normal,output,purpose):
         result=writer.finish(binding,source=str(normal.resolve()),selection='complete normal; no row removal',paper='https://arxiv.org/abs/2511.14759',reward_definition='Eq.5; failure penalty and per-task scale configured at training; no fabricated critic')
         outputs={'RECAP':dict(path='RECAP',**result)}
     else:
-        corrections={}
+        corrections={};interventions={}
         for ei,c,p,start,end,uid,identifier,r in records:
             reason=r['code'];writer=writers.get(reason)
             if writer is None:writer=writers[reason]=DatasetWriter(stage/reason,parent['fps'],'BC',tasks);writer.selection_profile=PROFILE;writer.reason_codes=sorted(reason_codes)
@@ -138,7 +139,13 @@ def derive_v2(normal,output,purpose):
             out['dagger.prompt_source']=np.full(end-start,1 if r['training_stage'] is not None else 2,np.int8)
             out['coarse_stage_index']=np.full(end-start,1 if r['training_stage'] is not None else 0,np.int64)
             correction=uid+':'+str(identifier);corrections.setdefault(reason,set()).add(correction)
-            writer.add(out,cut_images(normal,ei,info,start,end,p['image_audit']),dict(source_episode_uid=uid,parent_episode_index=ei,parent_rows=list(range(start,end)),intervention_id=identifier,correction_uid=correction,reason_code=reason,raw_reason_code=r['raw'],quality_grade=r.get('quality_grade'),correction_subtask=r['training_stage'],correction_prompt=r['training_prompt'],reason_stage_map=r['reason_stage_map'],annotation_source='operator_reason_mapping' if r['training_stage'] else 'task_goal',original_coarse_stage_indices=c['coarse_stage_index'][start:end].tolist(),original_task_indices=c['task_index'][start:end].tolist()))
+            provenance=dict(source_episode_uid=uid,parent_episode_index=ei,parent_rows=list(range(start,end)),intervention_id=identifier,correction_uid=correction,reason_code=reason,raw_reason_code=r['raw'],quality_grade=r.get('quality_grade'),correction_subtask=r['training_stage'],correction_prompt=r['training_prompt'],reason_stage_map=r['reason_stage_map'],annotation_source='operator_reason_mapping' if r['training_stage'] else 'task_goal',original_coarse_stage_indices=c['coarse_stage_index'][start:end].tolist(),original_task_indices=c['task_index'][start:end].tolist())
+            images=lambda ei=ei,start=start,end=end,p=p:cut_images(normal,ei,info,start,end,p['image_audit'])
+            interventions.setdefault((reason,correction),[]).append((out,provenance,images))
+        for (reason,_),parts in interventions.items():
+            parts.sort(key=lambda part:int(part[0]['source_timestamp_ns'][0]))
+            out,proof,images=combine(parts)
+            writers[reason].add(out,images,proof)
         outputs={reason:dict(path=reason,correction_count=len(corrections[reason]),**w.finish(binding,source=str(normal.resolve()),reason_code=reason,correction_count=len(corrections[reason]),selection='human correction only; configurable reason target assigned by processing')) for reason,w in writers.items()}
     verify_tree(normal)
     index=dict(profile=PROFILE,purpose=purpose,parent_checksums_sha256=binding,outputs=outputs,ignored_reason_rows=ignored)

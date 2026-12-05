@@ -186,5 +186,5 @@ def test_bc_new_day_seals_previous_day_without_mixing_clips(tmp_path):
     tick(e,force=True)
     assert [b['recording_date'] for b in batches]==['20261204','20261205']
     for b in batches:
-        # The fixture splits one intervention into two valid physical pieces.
-        assert len(b['clips'])==1 and verify(b['path'])['episodes']==2
+        # Internal source pieces stay within one complete intervention episode.
+        assert len(b['clips'])==1 and verify(b['path'])['episodes']==1

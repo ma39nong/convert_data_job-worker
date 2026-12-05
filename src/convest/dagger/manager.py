@@ -52,8 +52,16 @@ class Manager:
                 from .resources import check
                 ready=check(cfg['roi'])
                 if not ready['ready']:raise ValueError(ready['message'])
-            root=self.root/'runs'/config.identity(cfg);root.mkdir(parents=True,exist_ok=True)
-            write_json(root/'spec.json',cfg);(root/'stop-request.json').unlink(missing_ok=True)
+            root=self.root/'runs'/config.identity(cfg)
+            from .cleanup_policy import load as cleanup_policy,same_processing
+            previous=self.current();resume=False
+            if previous:
+                cleanup=cleanup_policy(previous)
+                if cleanup and cleanup['resume_current_queue'] and same_processing(read(previous/'spec.json',{}),cfg):
+                    root=previous;resume=True
+            root.mkdir(parents=True,exist_ok=True)
+            if not resume:write_json(root/'spec.json',cfg)
+            (root/'stop-request.json').unlink(missing_ok=True)
             env={**os.environ,'PYTHONUNBUFFERED':'1','PYTHONPATH':str(Path(__file__).resolve().parents[2]),'OPENBLAS_NUM_THREADS':'1','OMP_NUM_THREADS':'1'}
             if cfg['output_profile']==config.NATIVE:
                 from .native_workflow import audit_env

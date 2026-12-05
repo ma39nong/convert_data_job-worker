@@ -16,6 +16,8 @@ DAgger 不提供 speedup，也不保留其界面入口；训练数据仅保留 n
 
 ## 默认存放位置（全部可编辑）
 
+对已在运行的任务启用及时清理时，可单独保存绑定该任务 `spec.json` SHA 的 `cleanup-policy.json`（`dagger.cleanup.v1`，`delete_downloaded_inputs`、`resume_current_queue` 为布尔值）。只改变本地保留策略时复用原队列，不改写封存处理规格，也不重转已完成录制。原生包独立核验通过、202原包和共享资产回读通过后释放下载副本，不必等BC攒满；转换母本、normal/RECAP及BC临时载荷仍按各自正式交付凭据和远端回读结果释放。配置、来源映射、审计报告、manifest和上传/清理凭据保留；失败、内容变化或凭据不全时保留本地数据。
+
 原生格式的GUI worker与核验器使用同一既有视频运行环境（默认 `outputs/dagger-ui/runtime/site-packages`，可由 `DAGGER_AUDIT_SITE` 指定），防止GUI启动时回落到旧PyAV。旧格式仍沿用原解释器环境；不因此安装或替换系统依赖。
 
 历史数据使用 `dagger-history/` 原样归档，不补齐资产、不改标注、不自动转换。正式清洗配置、扫描和本程序训练加载拒绝该路径及其软链接；独立旧样本回看不受此限制。202旧early根可暂留给正在使用的回看页面的兼容链接，真实目录位于历史归档；生产上传本来就拒绝软链接路径。正式数据仍只进入 `dagger/`，验收数据使用其中 `.verification/` 独立命名空间。

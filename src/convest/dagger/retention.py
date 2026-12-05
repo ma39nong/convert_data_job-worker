@@ -11,6 +11,13 @@ from convest.ingest.inputs import snapshot, require_same
 from .batch import verify_package
 from .group_policies import policy,archive_converted
 from . import directory_layout as layout
+from .cleanup_policy import load as cleanup_policy
+
+
+def effective_policy(engine,group):
+    p=dict(policy(engine.cfg,group));cleanup=cleanup_policy(engine.root)
+    if cleanup and cleanup['delete_downloaded_inputs']:p['delete_raw']=p['upload']
+    return p
 
 
 def flush(path):
@@ -80,12 +87,15 @@ def verify_raw(engine,item):
 
 def release_raw(engine,item):
     if item.get('release',{}).get('status')=='released':return
-    p=policy(engine.cfg,item['group'])
+    p=effective_policy(engine,item['group'])
     if not p['upload'] or not p['delete_raw'] or item.get('raw_state')!='uploaded':return
     if p['convert']:
         if item['state'] not in ('converted','completed','excluded'):return
-        # New policies release converted raw only after the result is safely sealed.
-        if engine.cfg.get('group_policies') is not None and item['state']!='excluded':
+        # Native opt-in may release after its independent envelope verifies below;
+        # other tasks retain the original requirement for a safely sealed batch.
+        cleanup=cleanup_policy(engine.root)
+        independent_native=(engine.cfg.get('output_profile')=='native_indexed_v2' and cleanup and cleanup['delete_downloaded_inputs'])
+        if engine.cfg.get('group_policies') is not None and item['state']!='excluded' and not independent_native:
             batch=next((b for b in engine.state['batches'] if b['id']==item.get('batch_id')),None)
             if not batch or batch['state']=='sealing' or batch.get('error'):return
             for path in batch['outputs'].values():verify_package(Path(path))
@@ -95,7 +105,9 @@ def release_raw(engine,item):
                 path=Path(item['outputs'][purpose])
                 expected=Path(engine.cfg['local_output'])/'.episodes'/engine.root.name/item['id']/purpose
                 if path!=expected:raise ValueError('单条成品路径不属于当前任务')
-                verify_package(path)
+                proof=verify_package(path)
+                if independent_native and proof.get('output_profile')!='native_indexed_v2':
+                    raise ValueError('独立原生转换包未通过核验，保留下载副本')
                 files=item.get('output_files',{}).get(purpose)
                 if not files:raise ValueError('缺少单条转换落盘凭据，保留原包')
                 verify_tree(path,files)
@@ -142,7 +154,7 @@ def release_batch(engine,batch):
     for key in batch['members']:
         item=engine.state['items'][key]
         # Do not remove the only remaining converted copy while raw release needs it.
-        if policy(cfg,item.get('group','A'))['delete_raw'] and item.get('release',{}).get('status')!='released':raise ValueError('等待原包安全释放完成')
+        if effective_policy(engine,item.get('group','A'))['delete_raw'] and item.get('release',{}).get('status')!='released':raise ValueError('等待原包安全释放完成')
         for purpose,local in item['outputs'].items():
             path=Path(local)
             if path!=Path(cfg['local_output'])/'.episodes'/engine.root.name/item['id']/purpose:
@@ -201,7 +213,7 @@ def release_layered_batch(engine,batch):
             paths.extend(expected/name for name in ('data','videos') if (expected/name).exists() or batch.get('release') and any(t['path']==str(expected/name) for t in batch['release']['trees']))
     for key in batch['members']:
         item=engine.state['items'][key]
-        if policy(cfg,item.get('group','A'))['delete_raw'] and item.get('release',{}).get('status')!='released':raise ValueError('等待原包安全释放完成')
+        if effective_policy(engine,item.get('group','A'))['delete_raw'] and item.get('release',{}).get('status')!='released':raise ValueError('等待原包安全释放完成')
         for purpose,local in item['outputs'].items():
             path=Path(local)
             if purpose!='NATIVE' or path!=Path(cfg['local_output'])/'.episodes'/engine.root.name/item['id']/'NATIVE':raise ValueError('单条原生包路径不符')

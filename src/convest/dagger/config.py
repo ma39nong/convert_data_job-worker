@@ -28,9 +28,9 @@ def defaults():
       training_server=dict(host='28',user='mengxiang',port=28),
       raw_root=DATA+'/mcap/sharpa/full-block-more/dagger',
       lerobot_root=DATA+'/lerobot/sharpa/full-block-more/dagger',
-      normal_root=TRAIN+'/normal/full-block-more/dagger',
+      normal_root=TRAIN+'/normal/dagger/full',
       speedup_root=TRAIN+'/speedup/full-block-more/dagger/dagger-data-early',
-      training_fps=30,materialize_training=True,bc_root=TRAIN+'/BC/full-block-more/dagger',recap_root=TRAIN+'/RECAP/full-block-more/dagger',
+      training_fps=30,materialize_training=True,bc_root=TRAIN+'/normal/dagger/BC',recap_root=TRAIN+'/normal/dagger/RECAP',
       purpose_layout='reason-recap-v2',bc_batch_size=20,batch_size=20,purposes=['BC','RECAP'],image_mode='three',prompt_mode='reason',prompt_templates=None,prompt_presets={},reason_stage_map=None,reason_presets={},
       upload_raw=True,upload_202=True,upload_28=True,follow_trim_s=.3,pre_takeover_s=1.,
       poll_seconds=3,stable_seconds=5,enrich_missing=False,round=1,scenario_tag='ID',operator_id='',
@@ -117,14 +117,16 @@ def for_gui(value):
     cfg=validate(value)
     if cfg['directory_layout']==LEGACY_DIRECTORIES:
         cfg['directory_layout']=DATED
-        # Only replace the former built-in example roots, never custom targets.
-        current=defaults()
-        for name in ('raw_root','lerobot_root','normal_root','bc_root','recap_root'):
-            old_base=(DATA+('/mcap' if name=='raw_root' else '/lerobot')+'/sharpa/full-block-more'
-                      if name in ('raw_root','lerobot_root') else
-                      TRAIN+'/'+{'normal_root':'normal','bc_root':'BC','recap_root':'RECAP'}[name]+'/full-block-more/dagger')
-            if cfg[name] in (old_base+'/dagger-data-early',old_base+'/dagger-data-retry'):
-                cfg[name]=current[name]
+    # Only replace former built-in roots, never custom targets or sealed specs.
+    current=defaults()
+    for name in ('raw_root','lerobot_root','normal_root','bc_root','recap_root'):
+        old_base=(DATA+('/mcap' if name=='raw_root' else '/lerobot')+'/sharpa/full-block-more'
+                  if name in ('raw_root','lerobot_root') else
+                  TRAIN+'/'+{'normal_root':'normal','bc_root':'BC','recap_root':'RECAP'}[name]+'/full-block-more/dagger')
+        old_values=(old_base+'/dagger-data-early',old_base+'/dagger-data-retry')
+        if name not in ('raw_root','lerobot_root'):
+            old_values+= (old_base,TRAIN+'/full-block-more/dagger/'+{'normal_root':'normal','bc_root':'BC','recap_root':'RECAP'}[name])
+        if cfg[name] in old_values:cfg[name]=current[name]
     if cfg['prompt_mode'] in ('stage','recorded'):cfg['prompt_mode']='reason'
     return cfg
 

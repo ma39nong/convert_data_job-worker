@@ -16,19 +16,21 @@ DAgger 不提供 speedup，也不保留其界面入口；训练数据仅保留 n
 
 ## 默认存放位置（全部可编辑）
 
-历史数据使用平级 `dagger-history/` 原样归档，不补齐资产、不改标注、不自动转换。正式清洗配置、扫描和本程序训练加载拒绝该路径及其软链接；独立旧样本回看不受此限制。202旧early根可暂留给正在使用的回看页面的兼容链接，真实目录位于历史归档；生产上传本来就拒绝软链接路径。正式数据仍只进入 `dagger/`，验收数据使用其中 `.verification/` 独立命名空间。
+原生格式的GUI worker与核验器使用同一既有视频运行环境（默认 `outputs/dagger-ui/runtime/site-packages`，可由 `DAGGER_AUDIT_SITE` 指定），防止GUI启动时回落到旧PyAV。旧格式仍沿用原解释器环境；不因此安装或替换系统依赖。
+
+历史数据使用 `dagger-history/` 原样归档，不补齐资产、不改标注、不自动转换。正式清洗配置、扫描和本程序训练加载拒绝该路径及其软链接；独立旧样本回看不受此限制。202旧early根可暂留给正在使用的回看页面的兼容链接，真实目录位于历史归档；生产上传本来就拒绝软链接路径。正式数据仍只进入 `dagger/`，验收数据使用其中 `.verification/` 独立命名空间。
 
 | 内容 | 目标根目录 | 根目录下结构 |
 |---|---|---|
 | 202 原始 MCAP | `/data/data-demo/real/tomato/data/mcap/sharpa/full-block-more/dagger` | `采集日期/A或B或C或D/原录制名/`；共享资产保留相对引用层级 |
 | 202 原生母本 | `/data/data-demo/real/tomato/data/lerobot/sharpa/full-block-more/dagger` | `采集日期/类别/日期_原始起号_原始止号/` |
-| 28 normal | `/mnt/data/train_platform/datasets/tomato_sharpa/normal/full-block-more/dagger` | `采集日期/类别/日期_原始起号_原始止号/` |
-| 28 BC | `/mnt/data/train_platform/datasets/tomato_sharpa/BC/full-block-more/dagger` | `采集日期/原因码/日期_原始起号_原始止号/`；每包完整LeRobot |
-| 28 RECAP | `/mnt/data/train_platform/datasets/tomato_sharpa/RECAP/full-block-more/dagger` | `采集日期/类别/日期_原始起号_原始止号/` |
+| 28 normal | `/mnt/data/train_platform/datasets/tomato_sharpa/normal/dagger/full` | `采集日期/类别/日期_原始起号_原始止号/` |
+| 28 BC | `/mnt/data/train_platform/datasets/tomato_sharpa/normal/dagger/BC` | `采集日期/原因码/日期_原始起号_原始止号/`；每包完整LeRobot |
+| 28 RECAP | `/mnt/data/train_platform/datasets/tomato_sharpa/normal/dagger/RECAP` | `采集日期/类别/日期_原始起号_原始止号/` |
 
 202 使用 `user@192.168.10.202:22`，28 默认使用 SSH 别名 `28`、用户 `mengxiang`、端口 `28`。界面支持分别浏览本地与远端目录；不存在的目标目录也可以直接填写。保留既有 SSH 密钥与主机校验设置，上传失败在记录中显示，不在网页索取密码。
 
-新GUI使用 `directory_layout=date-range-v1`：日期来自原包 `start_time_ns`，按上海时区取录制开始日期，不用处理日期，不猜缺失时间/来源编号。不同日期分批，A/B等类别按各自实际来源范围命名；每包录制数仍为所选转换类别合计，BC每包接管数独立。同日同原因可以包含A/B来源，BC不再套类别层。范围可缺号，来源UID、原始编号、接管编号、行/时间映射仍保留在来源凭据中。同范围再封包追加 `_02` 等，跨任务命名预留记录持久化在runs目录，断线及重启复用已封包路径；远端存在未知冲突时拒绝覆盖。日期变化且已有后一天的待封数据时，会封存前一天不足阈值的余包；最后一天不足阈值可提前封批。旧封存spec缺目录字段时仍为 `legacy-v1`，原目录/队列/凭据不改写；GUI编辑配置升级为新布局，只替换旧内置early/retry路径，自定义路径保留，保存设置后启动新任务，不自动处理或迁移历史数据。
+28三个用途复用normal根：`tomato_sharpa/normal/dagger/{full,BC,RECAP}`；full对应完整轨迹、包内variant仍为normal，用途下面再接日期，已有普通示教目录保持，新DAgger路径不含full-block-more。新GUI使用 `directory_layout=date-range-v1`：日期来自原包 `start_time_ns`，按上海时区取录制开始日期，不用处理日期，不猜缺失时间/来源编号。不同日期分批，A/B等类别按各自实际来源范围命名；每包录制数仍为所选转换类别合计，BC每包接管数独立。同日同原因可以包含A/B来源，BC不再套类别层。范围可缺号，来源UID、原始编号、接管编号、行/时间映射仍保留在来源凭据中。同范围再封包追加 `_02` 等，跨任务命名预留记录持久化在runs目录，断线及重启复用已封包路径；远端存在未知冲突时拒绝覆盖。日期变化且已有后一天的待封数据时，会封存前一天不足阈值的余包；最后一天不足阈值可提前封批。旧封存spec缺目录字段时仍为 `legacy-v1`，原目录/队列/凭据不改写；GUI编辑配置升级为新布局，只替换旧内置early/retry路径，自定义路径保留，保存设置后启动新任务，不自动处理或迁移历史数据。
 
 ## 粗阶段标注
 

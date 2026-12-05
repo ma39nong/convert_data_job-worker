@@ -8,6 +8,23 @@ from convest.dagger.manager import Manager
 from convest.dagger.worker import Engine
 
 
+@pytest.mark.parametrize('profile',[config.NATIVE,config.LEGACY])
+def test_worker_uses_audited_video_runtime_only_for_native(tmp_path,monkeypatch,profile):
+    from types import SimpleNamespace
+    from convest.dagger import manager as module
+    site=tmp_path/'video-runtime';(site/'av').mkdir(parents=True)
+    monkeypatch.setenv('DAGGER_AUDIT_SITE',str(site))
+    m=Manager(tmp_path/'ui');source=tmp_path/'input';source.mkdir()
+    m.settings=config.validate({**m.settings,'source':str(source),'output_profile':profile})
+    monkeypatch.setattr(m,'snapshot',lambda:{})
+    calls=[]
+    monkeypatch.setattr(module.subprocess,'Popen',lambda *args,**kw:(calls.append(kw)or SimpleNamespace(pid=99999999)))
+    m.start()
+    paths=calls[0]['env']['PYTHONPATH'].split(__import__('os').pathsep)
+    assert (str(site) in paths)==(profile==config.NATIVE)
+    assert paths[-1]==str(Path(module.__file__).resolve().parents[2])
+
+
 def test_new_defaults_and_old_settings_keep_distinct_contracts(tmp_path):
     native=config.defaults();assert native['output_profile']==config.NATIVE
     old={k:v for k,v in native.items() if k!='output_profile'}

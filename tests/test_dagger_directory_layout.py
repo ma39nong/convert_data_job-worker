@@ -39,7 +39,9 @@ def test_old_specs_keep_paths_identity_and_defaults_are_new(tmp_path):
     e=Engine(tmp_path/'runs/old',loaded)
     assert layout.raw_destination(e,{'group':'A','episode':'episode184'})==Path(cfg['raw_root'])/'A/episode184'
     assert layout.training_destination(loaded,{'id':'old'},'normal','A')==Path(cfg['normal_root'])/'A/old'
-    assert all(cfg[k].endswith('/dagger') for k in ('raw_root','lerobot_root','normal_root','bc_root','recap_root'))
+    assert all(cfg[k].endswith('/dagger') for k in ('raw_root','lerobot_root'))
+    for key,kind in [('normal_root','full'),('bc_root','BC'),('recap_root','RECAP')]:
+        assert cfg[key]==config.TRAIN+'/normal/dagger/'+kind
 
 
 def test_seal_splits_dates_and_grades_and_preserves_range_names_on_restart(tmp_path):
@@ -80,6 +82,26 @@ def test_gui_upgrades_editable_settings_without_rewriting_old_specs(tmp_path):
     assert layout.dated(new) and new['raw_root']==config.defaults()['raw_root']
     assert new['normal_root']==config.defaults()['normal_root'] and new['bc_root']=='/custom/bc'
     assert not layout.dated(config.validate(old)) and saved.read_bytes()==before
+
+
+def test_gui_moves_previous_dated_builtin_roots_to_shared_scene(tmp_path):
+    cfg=settings(tmp_path)
+    for key,kind in [('normal_root','normal'),('bc_root','BC'),('recap_root','RECAP')]:
+        cfg[key]=config.TRAIN+'/'+kind+'/full-block-more/dagger'
+    before=dict(cfg);new=config.for_gui(cfg)
+    assert cfg==before
+    for key,kind in [('normal_root','normal'),('bc_root','BC'),('recap_root','RECAP')]:
+        assert new[key]==config.TRAIN+'/normal/dagger/'+('full' if kind=='normal' else kind)
+
+
+def test_gui_moves_intermediate_scene_roots_to_existing_normal(tmp_path):
+    cfg=settings(tmp_path)
+    for key,kind in [('normal_root','normal'),('bc_root','BC'),('recap_root','RECAP')]:
+        cfg[key]=config.TRAIN+'/full-block-more/dagger/'+kind
+    before=dict(cfg);new=config.for_gui(cfg)
+    assert cfg==before
+    for key,kind in [('normal_root','full'),('bc_root','BC'),('recap_root','RECAP')]:
+        assert new[key]==config.TRAIN+'/normal/dagger/'+kind
 
 
 def test_dated_raw_archive_shared_references_retry_and_retention_proof(tmp_path):

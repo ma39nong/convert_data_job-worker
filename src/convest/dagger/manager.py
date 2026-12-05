@@ -55,6 +55,9 @@ class Manager:
             root=self.root/'runs'/config.identity(cfg);root.mkdir(parents=True,exist_ok=True)
             write_json(root/'spec.json',cfg);(root/'stop-request.json').unlink(missing_ok=True)
             env={**os.environ,'PYTHONUNBUFFERED':'1','PYTHONPATH':str(Path(__file__).resolve().parents[2]),'OPENBLAS_NUM_THREADS':'1','OMP_NUM_THREADS':'1'}
+            if cfg['output_profile']==config.NATIVE:
+                from .native_workflow import audit_env
+                env['PYTHONPATH']=audit_env()['PYTHONPATH']
             with (root/'worker.log').open('a') as log:
                 self.child=subprocess.Popen([sys.executable,'-u','-m','convest.dagger.worker','--spec',str(root/'spec.json')],stdout=log,stderr=log,env=env,start_new_session=True)
             write_json(root/'runtime.json',dict(state='starting',pid=self.child.pid))

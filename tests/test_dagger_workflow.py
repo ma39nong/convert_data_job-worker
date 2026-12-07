@@ -94,14 +94,14 @@ def test_missing_annotations_explicit_enrichment_and_unknown_result(tmp_path):
     write_json(path/'episode.json',info);seal(path)
     original=digest(path/'episode.json');e=engine(tmp_path,cfg);e.tick();item=next(iter(e.state['items'].values()))
     assert item['state']=='converted',item
-    assert set(item['outputs'])=={'BC'} and 'RECAP' in item['excluded']
+    assert set(item['outputs'])=={'BC','RECAP'} and not item['excluded']
     assert not (Path(item['outputs']['BC'])/'meta/annotation_enrichment.json').exists()
     saved=json.loads((Path(item['outputs']['BC'])/'meta/episodes.jsonl').read_text())
     raw=json.loads((path/'episode.json').read_text())
     assert raw['dagger']['round'] is None and raw['dagger']['scenario_tag'] is None
     cfg.update(enrich_missing=True,success_criteria='采摘完成，番茄入篮并放回果梗',max_duration_s=120)
     e=engine(tmp_path,cfg);e.tick();item=next(iter(e.state['items'].values()));assert item['state']=='converted',item
-    assert set(item['outputs'])=={'BC'} and 'RECAP' in item['excluded']
+    assert set(item['outputs'])=={'BC','RECAP'} and not item['excluded']
     assert digest(path/'episode.json')==original
     enrichment=json.loads((Path(item['outputs']['BC'])/'meta/annotation_enrichment.json').read_text());assert 'task_definition' in enrichment['filled_fields']
     assert 'operator_id' not in enrichment['dagger'] and 'operator_id' not in enrichment['filled_fields']
@@ -191,11 +191,11 @@ def test_closed_reviewed_execution_failure_remains_recap_data(tmp_path):
     assert not any(rows['dagger.task_success'])
 
 
-def test_ambiguous_execution_failure_and_measured_action_semantics_blocked(tmp_path):
+def test_old_execution_label_is_informational_but_measured_action_semantics_blocked(tmp_path):
     path=episode(tmp_path/'raw',interventions=1);cfg=config(tmp_path,tmp_path/'raw')
     info=json.loads((path/'episode.json').read_text());info['quality']['execution']['outcome']='FAILED'
     write_json(path/'episode.json',info);seal(path)
-    e=engine(tmp_path,cfg);e.tick();item=next(iter(e.state['items'].values()));assert item['state']=='needs_fix'
+    e=engine(tmp_path,cfg);e.tick();item=next(iter(e.state['items'].values()));assert item['state']=='converted'
     info['quality']['execution']['outcome']='FINISHED';info['action_semantics']['arms']='measured_state'
     write_json(path/'episode.json',info);seal(path);e.tick()
     items=[i for i in e.state['items'].values() if i['state']!='superseded'];assert items[0]['state']=='needs_fix' and '实际下发' in items[0]['error']

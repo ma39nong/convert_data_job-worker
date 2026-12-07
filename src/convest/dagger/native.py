@@ -129,7 +129,7 @@ def seal(root,commit):
  write_json(root/'meta/platform_manifest.json',dict(schema_version=2,generator_commit=commit,fingerprint_algorithm='sha256:canonical-json-v1',dataset_fingerprint=fingerprint,files=entries,counts=counts))
 
 
-def export(archives,output):
+def export(archives,output, *, dagger_policy=False):
  output=Path(output).resolve()
  if output.exists():raise ValueError('Use a new output directory; old outputs are preserved')
  archives=[Path(p).resolve() for p in archives]
@@ -158,7 +158,8 @@ def export(archives,output):
  for source_index,episode in enumerate(archives):
   print('READ',episode.name,flush=True)
   from convest.mcap_input import integrity
-  verified=integrity(episode);info=json.load(open(episode/'episode.json'));uid=info['episode_uid'];cam_cfg=cameras(episode,info)
+  from .input_policy import lifecycle as dagger_lifecycle
+  verified=integrity(episode, lifecycle_reader=dagger_lifecycle if dagger_policy else None);info=json.load(open(episode/'episode.json'));uid=info['episode_uid'];cam_cfg=cameras(episode,info)
   streams={};vectors={};schema_hashes={};cam_data={topic:[] for topic in cam_cfg};selectors={}
   topics={}
   for group in GROUPS:
@@ -232,7 +233,7 @@ def export(archives,output):
      stat[feature]=moments
     for desc,stamps,_ in source_media:stat[desc['feature_key']]={'count':[int(np.sum((stamps>=lo)&(stamps<hi)))]}
     stats.append(dict(episode_index=ei,stats=stat));offset+=n
-   events,contexts,owners=control_records(episode);write_json(output/f'processing/{uid}/dagger_control.json',dict(events=events,contexts=contexts,ownership=owners,annotation=info.get('dagger'),task_result=info['task_result'],source_type=info['source_type']))
+   events,contexts,owners=control_records(episode);write_json(output/f'processing/{uid}/dagger_control.json',dict(events=events,contexts=contexts,ownership=owners,annotation=info.get('dagger'),task_result=info.get('task_result'),source_type=info['source_type']))
    lineage.append(dict(source_episode_uid=uid,source_manifest_sha256=digest(episode/'manifest.json'),source_integrity=verified,devices=cam_cfg,episode=info,source=str(episode)))
   print('EXPORTED',uid,flush=True)
  # One common task is carried by each source without inventing labels.

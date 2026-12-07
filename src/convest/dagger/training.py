@@ -191,7 +191,7 @@ def build_normal(source,output,fps,*,clean_recording_edges=False):
             torch.set_num_threads(4)
         for ei,child in enumerate(loader.index['training_episodes']):
             bc=loader.sample_episode(ei,purpose='bc',fps=fps,clean_recording_edges=clean_recording_edges);recap=loader.sample_episode(ei,purpose='recap',fps=fps,clean_recording_edges=clean_recording_edges)
-            if loader.lineage[child['source_episode_uid']]['episode'].get('task_result')=='unknown':
+            if loader.lineage[child['source_episode_uid']]['episode'].get('task_result') not in ('success','failure'):
                 recap['dagger.action_mask'][:]=False;recap['dagger.action_weight'][:]=0
                 recap['dagger.max_horizon'][:]=0;recap['dagger.excluded'][:]=True
             if not np.array_equal(bc['source_timestamp_ns'],recap['source_timestamp_ns']):raise ValueError('Purpose clocks differ')
@@ -214,7 +214,7 @@ def build_normal(source,output,fps,*,clean_recording_edges=False):
             sig=signals(cols['source_timestamp_ns'],control,loader.lineage[uid]['episode'],loader.load_plan.get('pre_takeover_s',1.),loader.load_plan.get('reason_stage_map'))
             for key,value in sig.items():cols['dagger.'+key]=value
             context_ref=f'processing/sources/{uid}.json'
-            write_json(stage/context_ref,dict(episode=loader.lineage[uid]['episode'],control=control,prompt_mode=loader.load_plan['prompt_mode'],prompt_templates=loader.load_plan.get('prompt_templates'),reason_stage_map=loader.load_plan.get('reason_stage_map')))
+            write_json(stage/context_ref,dict(episode=loader.lineage[uid]['episode'],effective_group=loader.load_plan.get('effective_group',source.name if source.name in ('A','B','C','D') else None),control=control,prompt_mode=loader.load_plan['prompt_mode'],prompt_templates=loader.load_plan.get('prompt_templates'),reason_stage_map=loader.load_plan.get('reason_stage_map')))
             valid=cols.pop('dagger.normal_available')
             for start,end in ranges(cols,valid,fps):
                 sub={k:v[start:end] for k,v in cols.items()};rows=list(range(start,end))

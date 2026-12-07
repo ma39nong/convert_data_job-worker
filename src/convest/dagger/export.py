@@ -107,7 +107,7 @@ def write_package(episode, output, task_card, *, purpose, cameras, follow_trim_s
     if effective_annotation is not None:info['dagger']=effective_annotation['dagger']
     from .conformance import integrity_evidence, OUTPUT_PROFILE
     if not numeric_only:
-        from convest.mcap_input import integrity
+        from .input_policy import integrity
         from .source import signature
         if integrity_report is None:
             integrity_report = integrity_evidence(episode, integrity(episode))
@@ -120,12 +120,14 @@ def write_package(episode, output, task_card, *, purpose, cameras, follow_trim_s
     if conformance_report is None:
         conformance_report = dict(status='NOT_CHECKED', scope='recorder_conformance')
     if conformance_report['status'] in ('FAILED', 'INCOMPLETE'):
-        raise ValueError('录制器核验未通过：'+conformance_report['status'])
+        from .input_policy import admission_file
+        accepted=conformance_report.get('dagger_admission')
+        if not accepted or accepted!=admission_file(conformance_report['report'],episode):
+            raise ValueError('录制器核验未通过：'+conformance_report['status'])
     if info['source_type'] in ('eval','deployment'):raise ValueError('Evaluation data is excluded to prevent training leakage')
-    if purpose=='recap' and info['task_result']=='unknown':raise ValueError('RECAP requires a known episode result')
     if (purpose=='bc' and not info.get('dagger',{}).get('segments') and
             info['source_type']!='initial_demo' and not (latest_round is not None and
-            info.get('dagger',{}).get('round')==latest_round and info['task_result']=='success')):
+            info.get('dagger',{}).get('round')==latest_round and info.get('task_result')=='success')):
         raise ValueError('BC has no eligible intervention/demo or explicitly selected latest-round success')
     events,contexts,ownership=control_records(episode)
     native_stamps=np.asarray([t for t,_ in ownership],dtype=np.int64)
@@ -199,7 +201,10 @@ def write_package(episode, output, task_card, *, purpose, cameras, follow_trim_s
     for key in ('training_stage_id','training_stage_known','prompt_source'):columns['dagger.'+key]=coarse[key]
     if purpose=='recap':
         columns['dagger.steps_to_end']=(np.cumsum(eligible[::-1])[::-1]-eligible).astype(np.int64)
-        columns['dagger.task_success']=np.full(count,info['task_result']=='success')
+        known=info.get('task_result') in ('success','failure')
+        columns['dagger.task_success']=np.full(count,info.get('task_result')=='success')
+        columns['recap.result_known']=np.full(count,known)
+        columns['recap.value_mask']=np.full(count,known)
     temporary=output.with_name('.'+output.name+'-'+uuid.uuid4().hex+'.partial')
     temporary.mkdir(parents=True)
     try:
@@ -235,7 +240,7 @@ def write_package(episode, output, task_card, *, purpose, cameras, follow_trim_s
             data_path='data/chunk-{episode_chunk:03d}/episode_{episode_index:06d}.parquet',
             video_path='videos/chunk-{episode_chunk:03d}/{video_key}/episode_{episode_index:06d}.mp4'))
         record=dict(episode_index=0,tasks=task_names,length=count,source_episode_uid=info['episode_uid'],
-            task_result=info['task_result'],end_reason=info['end_reason'],excluded=excluded,
+            task_result=info.get('task_result'),end_reason=info.get('end_reason'),excluded=excluded,
             source_id=info['source_id'],dagger=info.get('dagger'))
         (meta/'episodes.jsonl').write_text(json.dumps(record,ensure_ascii=False)+'\n')
         (meta/'tasks.jsonl').write_text(''.join(json.dumps(dict(task_index=i,task=t),ensure_ascii=False)+'\n' for i,t in enumerate(task_names)))

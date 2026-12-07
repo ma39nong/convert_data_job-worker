@@ -11,6 +11,7 @@ import shutil
 import subprocess
 import sys
 import uuid
+from .input_policy import admission_file, verify_admission, folder_group
 
 import yaml
 
@@ -110,19 +111,31 @@ def verify(root):
     if len(set(listed))!=len(listed) or set(listed)!=actual:raise ValueError('原生平台文件清单不完整')
     lineage=json.loads((package/'processing/source_lineage.json').read_text())
     source_ids={str(Path(r['source']).resolve()):r['source_episode_uid'] for r in lineage};covered=set()
+    recorder_status='PASSED'
     for file in entry['recorder_reports']:
         raw=json.loads((root/file).read_text())
-        if raw.get('verdict',{}).get('result')!='certified' or raw.get('partial_run'):
-            raise ValueError('原包录制端完整核验未通过')
-        counted=[r for r in raw.get('results',[]) if r.get('counts_toward_verdict')]
-        if not counted or any(r['status']!='pass' for r in counted):raise ValueError('录制端核验报告结论不一致')
+        admission=root/Path(file).with_name('dagger-admission.json')
+        if admission.is_file():
+            accepted=json.loads(admission.read_text())
+            runs=raw.get('runs',[])
+            if len(runs)!=1:raise ValueError('DAgger 准入报告必须绑定单条原包')
+            matching=[r for r in lineage if str(Path(r['source']).resolve())==str(Path(runs[0]['episode_dir']).resolve())]
+            if len(matching)!=1:raise ValueError('DAgger 准入报告与原包来源不一致')
+            verify_admission(accepted,root/file,matching[0]['episode'],
+                             json.loads((root/'load_plan.json').read_text()).get('effective_group'))
+            if raw['verdict']['result']!='certified':recorder_status='NOT_CERTIFIED_DAGGER_ADMITTED'
+        else:
+            if raw.get('verdict',{}).get('result')!='certified' or raw.get('partial_run'):
+                raise ValueError('原包录制端完整核验未通过')
+            counted=[r for r in raw.get('results',[]) if r.get('counts_toward_verdict')]
+            if not counted or any(r['status']!='pass' for r in counted):raise ValueError('录制端核验报告结论不一致')
         covered.update(source_ids[str(Path(r['episode_dir']).resolve())] for r in raw['runs']
                        if str(Path(r['episode_dir']).resolve()) in source_ids)
     if covered!=set(entry['source_uids']):raise ValueError('录制端核验报告与成品来源不匹配')
     if not (package/'_SUCCESS').is_file():raise ValueError('原生转换尚未完成')
     info=json.loads((package/'meta/info.json').read_text())
     return dict(status='PASSED',episodes=len(entry['source_uids']),frames=info['total_frames'],
-                output_profile='native_indexed_v2',scope='compatibility_audit',counts=report['counts'])
+                output_profile='native_indexed_v2',scope='compatibility_audit',counts=report['counts'],recorder_conformance=recorder_status)
 
 
 def finish_envelope(root,load_plan):
@@ -148,8 +161,9 @@ def build(source,output,cfg,*,purposes,guard,progress,roi=None):
     guard();recorder_inputs(source,audit);progress('recorder_check')
     code=run([TOOLS/'recorder-conformance/scripts/run_checks.py','check','--target',audit/'recorder-target.json',
               '--runs',audit/'recorder-runs.json','--out',audit/'recorder'],audit/'recorder.log')
-    if code:raise ValueError('录制端核验未通过，原包保留；报告：'+str(audit/'recorder'))
-    progress('native_export');export([source],temporary/'dataset');guard()
+    if code not in (0,1):raise ValueError('录制端核验未完成，原包保留；报告：'+str(audit/'recorder'))
+    write_json(audit/'recorder/dagger-admission.json',admission_file(audit/'recorder/report.json',source))
+    progress('native_export');export([source],temporary/'dataset',dagger_policy=True);guard()
     package=temporary/'dataset'
     write_json(audit/'codec-binding.json',dict(package=str(package.resolve()),manifest_sha256=digest(package/'meta/platform_manifest.json')))
     progress('native_codec_audit')
@@ -161,7 +175,7 @@ def build(source,output,cfg,*,purposes,guard,progress,roi=None):
               '--codec-binding',audit/'codec-binding.json','--archive',source,'--report',audit/'compat-final.json'],audit/'compat.log')
     if code:raise ValueError('原生成品核验未通过，原包保留；报告：'+str(audit/'compat-final.json'))
     guard()
-    plan=dict(purposes=purposes,image_mode=cfg['image_mode'],prompt_mode=cfg['prompt_mode'],
+    plan=dict(purposes=purposes,effective_group=folder_group(source),image_mode=cfg['image_mode'],prompt_mode=cfg['prompt_mode'],
               follow_trim_s=cfg['follow_trim_s'],pre_takeover_s=cfg['pre_takeover_s'],
               fps=30,clean_idle=True,roi=roi or cfg['roi'])
     if cfg.get('prompt_templates') is not None:plan['prompt_templates']=cfg['prompt_templates']

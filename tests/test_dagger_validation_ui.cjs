@@ -8,6 +8,7 @@ test('validation summary never promotes integrity or historical results to certi
  assert.match(text,/原包完整性：通过/);assert.match(text,/录制器合规：未核验/);assert.match(text,/非native_indexed_v2/);
  assert.match(context.validationSummary({recorder_conformance:'FAILED'}),/录制器合规：不通过/);
  assert.match(context.validationSummary({recorder_conformance:'INCOMPLETE'}),/录制器合规：证据不足/);
+ assert.match(context.validationSummary({output_profile:'native_indexed_v2',recorder_conformance:'NOT_CERTIFIED_DAGGER_ADMITTED'}),/录制器核验：未认证；DAgger准入通过/);
 });
 
 test('native records do not display historical custom business diagnostics',()=>{

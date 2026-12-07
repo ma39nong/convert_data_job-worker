@@ -1,0 +1,104 @@
+"""DAgger-only admission. Raw labels/reports remain unchanged, never certified by waiver."""
+import json
+from pathlib import Path
+
+from convest.config import digest as object_digest
+from convest.mcap_input import integrity as check_integrity
+from .common import digest
+
+POLICY = 'dagger-folder-v1'
+OUTCOME_FIELDS = {'task_result', 'end_reason'}
+REQUIRED_FIELDS = ('schema_version', 'episode_id', 'episode_uid', 'session_id',
+                   'recording_id', 'task_id', 'task_description', 'source_type',
+                   'source_id', 'start_time_ns', 'end_time_ns')
+
+
+def folder_group(source):
+    group = Path(source).parent.name
+    if group not in ('A', 'B', 'C', 'D'):
+        raise ValueError('DAgger 原包必须位于实际 A/B/C/D 文件夹中')
+    return group
+
+
+def lifecycle(source):
+    """Use the actual window, retaining historical completion/failure labels as evidence."""
+    source = Path(source)
+    folder_group(source)
+    info = json.loads((source/'episode.json').read_text())
+    start, end = info.get('start_time_ns'), info.get('end_time_ns')
+    if not info.get('episode_uid') or type(start) is not int or type(end) is not int or not 0 < start < end:
+        raise ValueError('DAgger 原包缺少 UID 或有效采集起止时间')
+    manifest = json.loads((source/'manifest.json').read_text())
+    state_file = source/'collection_state.json'
+    original = json.loads(state_file.read_text()) if state_file.exists() else None
+    return dict(admission_policy=POLICY, source_recording_id=info['episode_uid'],
+                original_manifest_status=manifest.get('status'), original_collection_state=original,
+                validation_report=dict(source_effective_start_time_ns=start, source_effective_end_time_ns=end))
+
+
+def integrity(source, progress=None):
+    return check_integrity(source, progress, lifecycle_reader=lifecycle)
+
+
+def recorder_admission(report, info, *, self_contained):
+    """Evaluate original report; waive only outcome fields/status, never other failures.
+
+    ST-002 short-circuits on missing labels, so explicitly check its remaining
+    requirements too. Incomplete runs and indeterminate checks still block.
+    """
+    if report.get('partial_run') or report.get('verdict', {}).get('result') not in ('certified', 'rejected'):
+        raise ValueError('录制端完整核验尚未完成')
+    if any(report['verdict'].get(k) for k in ('missing_scenarios', 'unchecked_runs', 'unwaived_scenarios')):
+        raise ValueError('录制端报告缺少完整场景证据')
+    counted = [r for r in report.get('results', []) if r.get('counts_toward_verdict')]
+    if not {'ST-002', 'ST-003'} <= {r['check_id'] for r in counted}:
+        raise ValueError('录制端报告缺少完整检查项')
+    ignored = []
+    for row in counted:
+        if row['status'] == 'pass':
+            continue
+        code, evidence = row['check_id'], row.get('evidence', {})
+        allowed = row['status'] == 'fail' and code == 'ST-003' and evidence.get('expected') == 'complete'
+        if row['status'] == 'fail' and code == 'ST-002':
+            fields = set(evidence.get('missing', [])) | set(evidence.get('empty', []))
+            allowed = (bool(fields) and fields <= OUTCOME_FIELDS or
+                       row.get('message') == 'task_result 取值非法')
+            recorder = info.get('recorder')
+            allowed = allowed and all(info.get(k) not in (None, '') for k in REQUIRED_FIELDS)
+            allowed = allowed and isinstance(recorder, dict) and all(
+                isinstance(recorder.get(k), str) and recorder[k].strip() for k in ('name', 'version', 'commit'))
+            if not self_contained:
+                refs = info.get('assets') or {}
+                allowed = allowed and all(refs.get(k) for k in ('model_ref', 'calibration_ref', 'devices_ref', 'config_ref'))
+        if not allowed:
+            raise ValueError('DAgger 录制端实质检查未通过：'+code)
+        ignored.append(code)
+    if (report['verdict']['result'] == 'certified') != (not ignored):
+        raise ValueError('录制端报告结论与检查项不一致')
+    return dict(policy=POLICY, status='PASSED', original_result=report['verdict']['result'],
+                ignored_label_checks=ignored, source_metadata_digest=object_digest(info),
+                self_contained=self_contained, format_certification='NOT_ASSERTED')
+
+
+def admission_file(report_file, source):
+    source = Path(source)
+    report = json.loads(Path(report_file).read_text())
+    runs = report.get('runs', [])
+    if len(runs) != 1 or Path(runs[0]['episode_dir']).resolve() != source.resolve():
+        raise ValueError('DAgger 准入必须绑定当前单条原包')
+    result = recorder_admission(report, json.loads((source/'episode.json').read_text()),
+        self_contained=(source/'devices.yaml').is_file() and (source/'configs').is_dir())
+    return dict(result, report_sha256=digest(report_file), effective_group=folder_group(source))
+
+
+def verify_admission(accepted, report_file, info, group):
+    """Re-evaluate acceptance without requiring the original server to be mounted."""
+    report = json.loads(Path(report_file).read_text())
+    runs = report.get('runs', [])
+    if len(runs) != 1 or group != folder_group(runs[0]['episode_dir']):
+        raise ValueError('DAgger 准入报告分类与来源不一致')
+    expected = recorder_admission(report, info, self_contained=accepted['self_contained'])
+    if (any(accepted.get(k) != v for k, v in expected.items())
+            or accepted.get('report_sha256') != digest(report_file)
+            or accepted.get('effective_group') != group):
+        raise ValueError('DAgger 准入证据与原始报告不一致')

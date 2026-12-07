@@ -13,7 +13,7 @@ from convest.capture.transfer import manifest
 from convest.ingest.inputs import require_same
 from convest.gui.transport import transfer,verify_backup
 from convest.gui.mcap_assets import deliver as deliver_assets
-from convest.mcap_input import integrity
+from .input_policy import integrity, admission_file, folder_group
 from .common import digest,write_json
 from . import source,retention
 from .conformance import integrity_evidence, recorder_evidence, OUTPUT_PROFILE
@@ -57,7 +57,7 @@ class Engine:
         now=time.time()
         for group,path in source.candidates(self.cfg['source']):
             try:
-                info,quality=source.read_info(path);sig,snap=source.signature(path)
+                info,_=source.read_info(path);sig,snap=source.signature(path)
                 uid=info.get('episode_uid') or 'missing-'+path.name
                 identifier=object_digest([uid,sig])[:24]
                 old=self.state['items'].get(identifier)
@@ -71,10 +71,7 @@ class Engine:
                 old.update(source=str(path),group=group,task_result=info.get('task_result'),annotation_status=info.get('annotation_status'))
                 if old['state'] not in ('waiting_stable','waiting_review','waiting_close','ready'):continue
                 if now-old['first_seen']<self.cfg['stable_seconds']:old['state']='waiting_stable';continue
-                marker=read(path/'manifest.json',{})
-                if marker.get('status') in ('recording',None) or quality.get('review_ready') is not True:
-                    old['state']='waiting_close';continue
-                if group not in ('A','B','C','D') or quality.get('grade')!=group:
+                if group not in ('A','B','C','D'):
                     old['state']='waiting_review';continue
                 if layout.dated(self.cfg):
                     try:old.update(layout.recording(info,path.name))
@@ -111,6 +108,8 @@ class Engine:
         try:
             item.update(state='validating',error=None);self.save();self.progress(phase='validating',episode=item['episode'])
             self.guard(item)
+            if folder_group(source_path) != item['group']:
+                raise ValueError('DAgger 实际文件夹分类已变化，请重新扫描')
             checked=integrity(source_path)
             profile=self.cfg['output_profile']
             card=enrichment=None
@@ -123,9 +122,11 @@ class Engine:
                 report=inspect(source_path,card,effective_annotation=enrichment,allowed_grades=converting(self.cfg),require_stage=self.cfg['prompt_mode']=='stage')
             evidence=integrity_evidence(source_path,checked)
             compliance=recorder_evidence(source_path,self.root.parent.parent)
+            if compliance['status'] in ('FAILED','INCOMPLETE'):
+                compliance['dagger_admission']=admission_file(compliance['report'],source_path)
             report.update(source_integrity=evidence,format_certification=compliance,output_profile=profile)
             item['validation']=dict(source_integrity='PASSED',dagger_business='NOT_APPLICABLE' if profile==NATIVE else report['status'],
-                recorder_conformance=compliance['status'],output_profile=profile,
+                recorder_conformance='NOT_CERTIFIED_DAGGER_ADMITTED' if compliance.get('dagger_admission') else compliance['status'],output_profile=profile,
                 publication_conformance='NOT_APPLICABLE')
             if compliance['status']=='NOT_CHECKED':
                 report['warnings'].append(compliance['reason'])
@@ -133,17 +134,11 @@ class Engine:
             if report['status']!='PASSED':raise ValueError('; '.join(report['failures']))
             cameras,media=source.camera_topics(source_path);item['media']=media
             info,_=source.read_info(source_path)
-            if compliance['status'] in ('FAILED','INCOMPLETE'):
-                raise ValueError('录制器核验未通过：'+compliance['status'])
             _,contexts,_=control_records(source_path)
             item['stages']=[dict(timestamp_ns=t,stage=c.get('stage'),prompt=c.get('prompt')) for t,c in contexts]
             if profile==NATIVE:
                 from .native_workflow import build,verify
-                purposes=[p for p in self.cfg['purposes'] if self.cfg.get('materialize_training') or not (p=='RECAP' and info.get('task_result')=='unknown')]
-                if 'RECAP' in self.cfg['purposes'] and 'RECAP' not in purposes:
-                    item['excluded']['RECAP']='任务结果未知，RECAP不收录；原包和BC保留'
-                if not purposes and not self.cfg.get('materialize_training'):
-                    item['state']='excluded';self.save();return
+                purposes=list(self.cfg['purposes'])
                 target=Path(self.cfg['local_output'])/'.episodes'/self.root.name/item['id']/'NATIVE'
                 item['state']='converting';self.save()
                 build(source_path,target,self.cfg,purposes=purposes,guard=lambda:self.guard(item),
@@ -152,10 +147,10 @@ class Engine:
                 item['outputs']={'NATIVE':str(target)}
                 item.setdefault('output_files',{})['NATIVE']=manifest(target)
                 report['warnings']=[w for w in report['warnings'] if w!=compliance.get('reason')]
-                report['format_certification']={'status':'PASSED','scope':'recorder_S1','report':str(target/'audit/recorder/report.json'),'approval':'NOT_ASSERTED'}
+                report['format_certification']={'status':proof.get('recorder_conformance','PASSED'),'scope':'recorder_S1','report':str(target/'audit/recorder/report.json'),'approval':'NOT_ASSERTED'}
                 report['publication_conformance']={'status':'PASSED_COMPATIBILITY_VARIANT','report':str(target/'audit/compat-final.json'),'counts':proof.get('counts',{})}
                 write_json(self.root/'reports'/f'{item["id"]}.json',report)
-                item['validation'].update(recorder_conformance='PASSED',publication_conformance='PASSED_COMPATIBILITY_VARIANT',native_counts=proof.get('counts',{}))
+                item['validation'].update(recorder_conformance=proof.get('recorder_conformance','PASSED'),publication_conformance='PASSED_COMPATIBILITY_VARIANT',native_counts=proof.get('counts',{}))
                 item['media'].update(output_rgb_count=3,load_rgb_count=4 if self.cfg['image_mode']=='four' else 3)
                 item.update(state='converted',warnings=report['warnings'])
                 self.save();return
@@ -165,8 +160,6 @@ class Engine:
                 roi_settings=for_episode(info,roi_settings,cache_root=self.root.parent.parent)
             item['state']='converting';self.save()
             for purpose in self.cfg['purposes']:
-                if purpose=='RECAP' and info.get('task_result')=='unknown':
-                    item['excluded'][purpose]='任务结果未知，RECAP 不收录；BC 仍可处理';continue
                 target=Path(self.cfg['local_output'])/'.episodes'/self.root.name/item['id']/purpose
                 if target.exists():
                     verify_package(target);item['outputs'][purpose]=str(target)

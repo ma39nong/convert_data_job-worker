@@ -180,7 +180,10 @@ class NativeLoader:
         if purpose == 'recap':
             eligible = mask.any(axis=1)
             columns['dagger.steps_to_end'] = np.cumsum(eligible[::-1])[::-1] - eligible
-            columns['dagger.task_success'] = np.full(len(timeline), info['task_result'] == 'success')
+            columns['dagger.task_success'] = np.full(len(timeline), info.get('task_result') == 'success')
+            known = info.get('task_result') in ('success', 'failure')
+            columns['recap.result_known'] = np.full(len(timeline), known)
+            columns['recap.value_mask'] = np.full(len(timeline), known)
         return columns
 
     def image(self, episode_index, camera, stamp):

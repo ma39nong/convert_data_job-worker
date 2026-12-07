@@ -95,7 +95,8 @@ def test_real_mcap_without_stage_or_prompt_exports_goal_and_video(tmp_path):
  assert before=={str(p):digest(p) for p in source.rglob('*') if p.is_file()}
 
 
-def test_native_mother_to_normal_bc_recap_without_stage_labels(tmp_path,monkeypatch):
+@pytest.mark.parametrize('historical',[False,True])
+def test_native_mother_to_normal_bc_recap_without_stage_labels(tmp_path,monkeypatch,historical):
  import av,yaml
  if int(av.__version__.split('.')[0])<17:pytest.skip('native media fixture uses existing isolated PyAV17')
  from dagger_fixture import episode,seal
@@ -111,10 +112,17 @@ def test_native_mother_to_normal_bc_recap_without_stage_labels(tmp_path,monkeypa
  info['task_description']='Complete a task with no stage annotations'
  calibration=raw/'calibration.yaml';calibration.write_text('fixture: true\n');info['assets']['calibration_ref']={'path':'calibration.yaml','sha256':digest(calibration)}
  info['dagger']['segments'][0]['failure_code']='F01_early';write_json(raw/'episode.json',info);seal(raw)
- bundle=tmp_path/'mother';export([raw],bundle/'dataset')
+ if historical:
+  info.pop('task_result');info.pop('end_reason');info['quality'].update(grade='D',review_ready=False)
+  write_json(raw/'episode.json',info);seal(raw)
+  marker=json.loads((raw/'manifest.json').read_text());marker['status']='failed';write_json(raw/'manifest.json',marker)
+  files=[p for p in sorted(raw.rglob('*')) if p.is_file() and p.name!='checksums.sha256']
+  (raw/'checksums.sha256').write_text(''.join(digest(p)+'  '+p.relative_to(raw).as_posix()+'\n' for p in files))
+ before={str(p):digest(p) for p in raw.rglob('*') if p.is_file()}
+ bundle=tmp_path/'mother';export([raw],bundle/'dataset',dagger_policy=True)
  custom=templates();custom['goal']='Complete a task with no stage annotations'
  write_json(bundle/'native_bundle.json',{})
- write_json(bundle/'load_plan.json',{'purposes':['BC','RECAP'],'image_mode':'three','prompt_mode':'goal','prompt_templates':custom,'follow_trim_s':.3,'pre_takeover_s':1.})
+ write_json(bundle/'load_plan.json',{'effective_group':'A','purposes':['BC','RECAP'],'image_mode':'three','prompt_mode':'goal','prompt_templates':custom,'follow_trim_s':.3,'pre_takeover_s':1.})
  native_workflow.checksums(bundle)
  # This synthesized fixture tests conversion, not recorder certification; no production audit is bypassed.
  monkeypatch.setattr(native_workflow,'verify',native_workflow.verify_tree)
@@ -147,3 +155,9 @@ def test_native_mother_to_normal_bc_recap_without_stage_labels(tmp_path,monkeypa
     c=pq.read_table(file).to_pydict()
     assert {task_map[i] for i in c['task_index']}=={custom['goal']}
     assert not any(c['dagger.training_stage_known']) and set(c['coarse_stage_index'])=={0}
+    if purpose=='RECAP' and historical:
+     assert not any(c['recap.result_known']) and not any(c['recap.value_mask'])
+   if purpose=='BC':
+    provenance=json.loads((package/'processing/episode_000000.json').read_text())
+    assert provenance['quality_grade']=='A'
+ assert before=={str(p):digest(p) for p in raw.rglob('*') if p.is_file()}

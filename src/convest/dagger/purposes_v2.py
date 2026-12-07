@@ -106,7 +106,7 @@ def derive_v2(normal,output,purpose):
                 stage_name=None if ctx.get('prompt_mode')=='goal' else mapping[r['code']]
                 correction_prompt=templates(ctx.get('prompt_templates'))[stage_name or 'goal']
                 if correction_prompt not in tasks:tasks.append(correction_prompt)
-                for start,end in ranges(c,keep,parent['fps']):records.append((ei,c,p,start,end,uid,identifier,{**r,'training_stage':stage_name,'training_prompt':correction_prompt,'reason_stage_map':mapping,'quality_grade':(source.get('quality') or {}).get('grade')}))
+                for start,end in ranges(c,keep,parent['fps']):records.append((ei,c,p,start,end,uid,identifier,{**r,'training_stage':stage_name,'training_prompt':correction_prompt,'reason_stage_map':mapping,'quality_grade':ctx.get('effective_group') or (source.get('quality') or {}).get('grade')}))
     if purpose=='RECAP':
         writer=DatasetWriter(stage/'RECAP',parent['fps'],'RECAP',tasks);writer.selection_profile=PROFILE;writer.reason_codes=sorted(reason_codes);positions={uid:0 for uid in totals}
         for _,_,_,_,uid,ctx in records:

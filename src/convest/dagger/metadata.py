@@ -58,11 +58,11 @@ def intervention_ids(events):
     return result
 
 
-def validate_annotation(value, identifiers):
+def validate_annotation(value, identifiers, *, validate_outcome=True):
     """Require a complete explicit annotation, never parse free-form notes."""
     if not isinstance(value, dict) or set(value) != {'task_result', 'end_reason', 'dagger'}:
         raise ValueError('标注必须含 task_result、end_reason 和 dagger')
-    if value['task_result'] not in RESULTS or value['end_reason'] not in END_REASONS:
+    if validate_outcome and (value['task_result'] not in RESULTS or value['end_reason'] not in END_REASONS):
         raise ValueError('任务结果或结束类型无效')
     dagger = value['dagger']
     required={'task_card_ref', 'segments', 'end_failure_code'}
@@ -71,11 +71,11 @@ def validate_annotation(value, identifiers):
     failure = dagger['end_failure_code']
     if failure is not None and (not isinstance(failure, str) or not FAILURE.fullmatch(failure)):
         raise ValueError('失败编码格式应为 F01_left_pick_offset；不明原因可填 F99_other')
-    if value['task_result'] == 'failure' and not failure:
+    if validate_outcome and (value['task_result'] == 'failure' and not failure):
         raise ValueError('任务失败必须填写失败编码，不明原因可填 F99_other')
-    if value['task_result'] != 'failure' and failure is not None:
+    if validate_outcome and (value['task_result'] != 'failure' and failure is not None):
         raise ValueError('非失败任务的整段失败编码应留空')
-    if value['task_result'] == 'success' and value['end_reason'] != 'completed':
+    if validate_outcome and (value['task_result'] == 'success' and value['end_reason'] != 'completed'):
         raise ValueError('成功任务的结束类型应为 completed')
     number=dagger.get('round');scene=dagger.get('scenario_tag')
     if number is not None and (type(number) is not int or number<0):
@@ -87,9 +87,9 @@ def validate_annotation(value, identifiers):
             raise ValueError('任务卡必须填写，最多200字')
     if not isinstance(dagger.get('operator_id',''), str) or len(dagger.get('operator_id','')) > 200:
         raise ValueError('操作员标识最多200字')
-    if value['end_reason'] in ('abort_unrecoverable','abort_safety','timeout') and value['task_result'] != 'failure':
+    if validate_outcome and (value['end_reason'] in ('abort_unrecoverable','abort_safety','timeout') and value['task_result'] != 'failure'):
         raise ValueError('abort_* 或 timeout 必须对应 failure')
-    if value['end_reason'] == 'invalid' and value['task_result'] != 'unknown':
+    if validate_outcome and (value['end_reason'] == 'invalid' and value['task_result'] != 'unknown'):
         raise ValueError('invalid 必须对应 unknown')
     if not isinstance(dagger['segments'], list):
         raise ValueError('每次接管标注必须是列表')

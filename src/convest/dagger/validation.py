@@ -97,8 +97,6 @@ def inspect(episode, task_card, *, effective_annotation=None,allowed_grades=('A'
             failures.append(f'{name}: {error}'); checks[name] = 'FAILED'
     def integrity():
         manifest = json.loads((episode/'manifest.json').read_text())
-        if manifest.get('status') != 'complete':
-            raise ValueError('MCAP manifest 状态不是 complete')
         entries = (episode/'checksums.sha256').read_text().splitlines()
         verified = set()
         for line in entries:
@@ -114,17 +112,11 @@ def inspect(episode, task_card, *, effective_annotation=None,allowed_grades=('A'
                 raise ValueError('manifest 文件不匹配: '+row['path'])
         if not {'manifest.json','episode.json'}.issubset(verified) or not any(n.endswith('.mcap') for n in verified):
             raise ValueError('校验和清单缺少 manifest、episode 或 MCAP')
-        quality=info.get('quality')
-        if quality is None and (episode/'data_quality.json').exists():
-            quality=json.loads((episode/'data_quality.json').read_text())
-        if not quality or quality.get('grade') not in allowed_grades:
-            raise ValueError('质量等级未启用转换或尚未评级')
-        if info.get('recording_error'):
-            raise ValueError('录制报错，修复确认前不能训练导出')
-        if quality.get('execution',{}).get('outcome')=='FAILED':
-            if info.get('task_result')!='failure' or info.get('end_reason') in ('invalid','completed'):
-                raise ValueError('执行异常须明确评价为任务失败，并保留真实结束原因')
-            warnings.append('执行中断：保留已明确评价的失败轨迹；原始中断原因不修改')
+        from .input_policy import folder_group
+        if folder_group(episode) not in allowed_grades:
+            raise ValueError('实际文件夹分类未启用转换')
+        if info.get('recording_error') or (info.get('quality') or {}).get('execution',{}).get('outcome')=='FAILED':
+            warnings.append('执行中断或录制报错历史标签已保留；DAgger 按实际文件夹分类，完整性单独核验')
     gate('integrity_and_quality', integrity)
     data = gate('control_streams', lambda: control_records(episode))
     intervals = []
@@ -148,10 +140,10 @@ def inspect(episode, task_card, *, effective_annotation=None,allowed_grades=('A'
                 if 2 in values and info.get('source_type')!='initial_demo' and (not current['mode'].startswith('HUMAN') or type(current.get('intervention_id')) is not int):
                     raise ValueError('人工动作缺少对应 HUMAN 模式或接管编号')
         gate('ownership_and_mode', controls)
-        paired=gate('intervention_pairs',lambda:pair_interventions(events,interrupted=info.get('end_reason')!='completed'))
+        paired=gate('intervention_pairs',lambda:pair_interventions(events,interrupted=True))
         if paired is not None:
             ids,intervals=paired
-            gate('annotation',lambda:validate_annotation({k:info.get(k) for k in ('task_result','end_reason','dagger')},ids))
+            gate('annotation',lambda:validate_annotation({k:info.get(k) for k in ('task_result','end_reason','dagger')},ids,validate_outcome=False))
             if info.get('source_type')!='initial_demo' and any(2 in values for _,values in owners) and not ids:
                 failures.append('intervention_pairs: 人工动作没有对应 human_start')
             if info.get('intervention_ids') is not None and info['intervention_ids'] != ids:

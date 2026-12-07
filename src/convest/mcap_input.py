@@ -132,13 +132,13 @@ def summary_crc(path):
         if zlib.crc32(footer[:25],crc)!=expected:raise ValueError('MCAP Summary CRC mismatch')
 
 
-def integrity(path, progress=None):
+def integrity(path, progress=None, *, lifecycle_reader=None):
     from mcap.reader import make_reader
     from mcap.stream_reader import StreamReader
     from mcap.records import Chunk
     path=Path(path).resolve()
     if any(p.name.endswith(('.partial','.tmp','-wal','-shm')) for p in Path(path).rglob('*')):raise ValueError('MCAP has unfinished temporary files')
-    state=lifecycle(path)
+    state=(lifecycle_reader or lifecycle)(path)
     if state.get('failures'):raise ValueError('MCAP capture has recorded failures')
     meta,files=metadata(path);counts=Counter();volumes=[];topic_types={}
     for p in files:

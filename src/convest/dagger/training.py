@@ -182,7 +182,7 @@ def build_normal(source,output,fps,*,clean_recording_edges=False):
     stage=output.with_name('.'+output.name+'-'+uuid.uuid4().hex+'.partial');stage.mkdir(parents=True)
     members=json.loads((source/'native_collection.json').read_text())['members'] if (source/'native_collection.json').exists() else [dict(path='.')]
     tasks=[];writer=DatasetWriter(stage,fps,'normal',tasks)
-    written_uids=set()
+    written_uids=set();empty_children=[]
     for member in members:
         recordings={}
         loader=NativeLoader(source/member['path']);loader.load_plan['purposes']=['BC','RECAP']
@@ -199,7 +199,12 @@ def build_normal(source,output,fps,*,clean_recording_edges=False):
             for purpose,c in [('bc',bc),('recap',recap)]:
                 for key in MASK_KEYS:cols[purpose+'.'+key.removeprefix('dagger.')]=c[key]
             from .stages import label_frames
-            uid=child['source_episode_uid'];control=json.loads((loader.root/f'processing/{uid}/dagger_control.json').read_text())
+            uid=child['source_episode_uid']
+            recordings.setdefault(uid,[])
+            if not len(cols['source_timestamp_ns']):
+                empty_children.append(dict(source_episode_uid=uid,native_child=ei,reason='no_grid_samples_after_existing_cleaning'))
+                continue
+            control=json.loads((loader.root/f'processing/{uid}/dagger_control.json').read_text())
             labels=label_frames(cols['source_timestamp_ns'],control['contexts'],loader.lineage[uid]['episode'],prompt_mode=loader.load_plan['prompt_mode'],prompt_templates=loader.load_plan.get('prompt_templates'),reason_stage_map=loader.load_plan.get('reason_stage_map'))
             for k in ('training_stage_id','training_stage_known','prompt_source'):cols['dagger.'+k]=labels[k]
             local_tasks=labels['tasks']
@@ -228,11 +233,13 @@ def build_normal(source,output,fps,*,clean_recording_edges=False):
                 recordings.setdefault(uid,[]).append((sub,provenance,images))
         from .recording import assemble
         for uid,parts in recordings.items():
+            if not parts:raise ValueError('No aligned normal frames for source recording: '+uid)
             if uid in written_uids:raise ValueError('Duplicate source recording across native members')
             columns,provenance,images=assemble(parts)
             writer.add(columns,images,provenance);written_uids.add(uid)
     if not writer.offset:raise ValueError('No aligned normal frames')
-    result=writer.finish(binding,source=str(source.resolve()),clean_recording_edges=clean_recording_edges,normal_episode_unit='source_recording_v1',image_storage_policy=IMAGE_STORAGE_POLICY)
+    result=writer.finish(binding,source=str(source.resolve()),clean_recording_edges=clean_recording_edges,normal_episode_unit='source_recording_v1',image_storage_policy=IMAGE_STORAGE_POLICY,
+        **({'empty_native_children':empty_children} if empty_children else {}))
     native_verify(source)
     if digest(source/'checksums.sha256')!=binding:raise ValueError('Native source changed')
     output.parent.mkdir(parents=True,exist_ok=True);stage.rename(output);return result

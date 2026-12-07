@@ -54,7 +54,8 @@ def label_frames(timeline,contexts,info,*,prompt_mode='stage',prompt_templates=N
         task_ids.append(tasks.index(prompt))
     for row in rows:row.pop('_signature')
     source=dict(episode_index=0,source_recording_id=info['episode_uid'],episode_uid=info['episode_uid'],
-        source_start_ns=int(timeline[0]),source_end_ns=int(timeline[-1]))
+        source_start_ns=int(timeline[0]) if len(timeline) else None,
+        source_end_ns=int(timeline[-1]) if len(timeline) else None)
     document=dict(schema_version=1,stage='coarse',revision=1,source=source,language='und',
         prompt_profile='operator-reason-v1' if prompt_mode=='reason' else 'recorded-or-goal-v1' if prompt_mode!='stage' else 'tomato-plate-seven-phases-v1' if any(s in ('pickup_1','pickup_2','return_truss') for s in raw_stages) else 'tomato-in-hand-five-phases-v3',
         task_prompt=custom['goal'],annotation_source='processing_prompt_policy',segments=rows)

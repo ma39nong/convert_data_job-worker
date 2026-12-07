@@ -9,7 +9,8 @@ from convest.dagger.training import build_normal,verify
 from convest.dagger.purposes_v2 import derive_v2,rows
 
 
-def test_normal_one_recording_across_native_children_and_control_boundaries(tmp_path,monkeypatch):
+@pytest.mark.parametrize('empty_child',[False,True,'all'])
+def test_normal_one_recording_across_native_children_and_control_boundaries(tmp_path,monkeypatch,empty_child):
  from convest.dagger import training,native_workflow
  base=tmp_path/'reference';fixture(base)
  info=json.loads((base/'meta/info.json').read_text());c=rows(base,0,info)
@@ -22,10 +23,10 @@ def test_normal_one_recording_across_native_children_and_control_boundaries(tmp_
  class Loader:
   def __init__(self,root):
    self.root=Path(root);self.load_plan={'prompt_mode':'reason','pre_takeover_s':.2}
-   self.index={'training_episodes':[{'source_episode_uid':uid} for uid in ('one','one','two','two')]}
+   self.index={'training_episodes':[{'source_episode_uid':uid} for uid in (['one']*(3 if empty_child else 2)+['two']*(3 if empty_child else 2))]}
    self.lineage={uid:{'episode':{**proof['episode'],'episode_uid':uid}} for uid in ('one','two')}
   def sample_episode(self,ei,purpose,fps,**kwargs):
-   a,b=[(0,6),(6,48)][ei%2];part={k:v[a:b].copy() for k,v in c.items() if not k.startswith(('bc.','recap.'))}
+   a,b=((0,0) if empty_child=='all' else [(0,0),(0,6),(6,48)][ei%3] if empty_child else [(0,6),(6,48)][ei%2]);part={k:v[a:b].copy() for k,v in c.items() if not k.startswith(('bc.','recap.'))}
    for key in training.MASK_KEYS:part[key]=c[purpose+'.'+key.removeprefix('dagger.')][a:b].copy()
    part['dagger.max_horizon'][:]=20
    part['dagger.normal_available']=np.ones(b-a,bool)
@@ -38,7 +39,14 @@ def test_normal_one_recording_across_native_children_and_control_boundaries(tmp_
    return {'images':{'head':np.full((16,16,3),value,np.uint8)},'image_audit':{'source_stamp':stamp}}
  monkeypatch.setattr(training,'NativeLoader',Loader)
  monkeypatch.setattr(native_workflow,'verify',lambda p:None)
- normal=tmp_path/'normal';result=build_normal(mother,normal,10)
+ normal=tmp_path/'normal'
+ if empty_child=='all':
+  with pytest.raises(ValueError,match='No aligned normal frames for source recording: one'):build_normal(mother,normal,10)
+  assert not normal.exists()
+  return
+ result=build_normal(mother,normal,10)
+ audit=json.loads((normal/'processing/lineage.json').read_text())
+ assert len(audit.get('empty_native_children',[]))==(2 if empty_child else 0)
  assert result['episodes']==2 and result['frames']==94
  for ei in (0,1):
   p=json.loads((normal/f'processing/episode_{ei:06d}.json').read_text())
@@ -71,3 +79,14 @@ def test_normal_mapping_rejects_cross_boundary_horizon():
  verify_recording(c,p,4)
  c['bc.max_horizon']=[[1]*4,[2]*4,[1]*4,[1]*4]
  with pytest.raises(ValueError,match='horizon crosses'):verify_recording(c,p,4)
+
+
+def test_empty_stage_clock_has_no_invented_time_or_labels():
+ from convest.dagger.stages import label_frames
+ result=label_frames(np.array([],np.int64),[],{'episode_uid':'empty'},prompt_mode='reason')
+ assert result['document']['source']['source_start_ns'] is None
+ assert result['document']['source']['source_end_ns'] is None
+ assert result['document']['segments']==[] and result['tasks']==[]
+ for key in ('coarse_stage_index','task_index','training_stage_id','training_stage_known','prompt_source'):
+  assert result[key].shape==(0,)
+ with pytest.raises(ValueError):label_frames([],[],{'episode_uid':'empty'},prompt_mode='invalid')

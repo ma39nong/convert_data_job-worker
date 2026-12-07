@@ -231,11 +231,18 @@ class NativeLoader:
         ids=nearest(times,stamps)
         with av.open(str(self.root/source['video_path'])) as video:
             stream=video.streams.video[0];stream.thread_count=2
-            decoded=iter(video.decode(stream));frame=None;previous=None;pixels=None
+            decoded=None;frame=None;previous=None;pixels=None
             for i,stamp in zip(ids,stamps):
                 i=int(i);delta=int(times[i])-int(stamp)
                 if 2*abs(delta)>source['sampling_period_ns']:
                     yield None,{'available':False,'delta_ns':delta};continue
+                if decoded is None:
+                    # A cleaned span can begin deep into a recording. Decode
+                    # from its indexed preceding IDR, not from video start.
+                    # Keep the same target PTS, RGB conversion and ROI order.
+                    k=frames['preceding_keyframe_index'][i]
+                    video.seek(frames['pts'][k],stream=stream,backward=True,any_frame=False)
+                    decoded=iter(video.decode(stream))
                 target=frames['pts'][i]
                 while frame is None or frame.pts<target:
                     try:frame=next(decoded)

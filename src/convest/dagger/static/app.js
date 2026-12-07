@@ -202,9 +202,15 @@ function renderTaskProgress(c){
  const metrics=[['待处理录制',Math.max(0,c.total-c.native_ready)],['本机已验收母本',c.native_ready],['已下载 MCAP',c.downloaded],['已完整交付 28',c.delivered]];
  $('task-progress-metrics').replaceChildren(...metrics.map(([label,value])=>{const box=document.createElement('div');box.className='task-metric';const title=document.createElement('div'),number=document.createElement('div');title.className='task-metric-label';number.className='task-metric-value';text(title,label);text(number,value);box.append(title,number);return box;}));
  text($('task-progress-current'),`${c.current_recording||'等待本地录制'} · ${names[c.progress?.phase]||c.progress?.phase||'等待处理'}`);
+ const observed=c.telemetry?.processing,download=c.telemetry?.download;
+ const elapsed=observed?.phase_elapsed_s;
+ const duration=elapsed==null?'':`${Math.floor(elapsed/60)}分${Math.floor(elapsed%60)}秒`;
+ const rate=observed?.read_bytes_s;
+ const speed=rate==null?'读取速度采样中':`当前步骤读取速度 ${(rate/1024**2).toFixed(1)} MiB/s`;
+ text($('task-progress-live'),observed?.active?[duration?'本步骤已用 '+duration:'',speed,observed.files?.length?'当前文件：'+observed.files.join('，'):'当前步骤尚无打开的数据文件'].filter(Boolean).join(' · '):'当前处理进程未运行');
  $('task-progress-error').hidden=!c.error;text($('task-progress-error'),c.error);
  const tracks=[
-  ['MCAP 下载',c.downloaded,c.total,c.download_status==='DOWNLOADING'?'继续下载，已完成的直接复用':'下载队列：'+c.download_status],
+  ['MCAP 下载',c.downloaded,c.total,download?.rate?`当前下载：${download.recording||''} · ${download.rate} · 当前传输 ${download.percent}% · 预计剩余 ${download.eta}`:c.download_status==='DOWNLOADING'?`正在下载 ${download?.recording||''} · 等待实时速度`:'下载队列：'+c.download_status],
   ['本地母本处理',c.native_ready,c.total,'逐条转换并验收，后续生成 full / BC / RECAP'],
   ['202 母本上传',null,null,c.upload_202?'上传已启用':'暂缓上传，母本保留在本地'],
   ['28 训练交付',c.delivered,c.total,'通过 OSS 上传并校验；full、BC、RECAP 全部交付后计数']

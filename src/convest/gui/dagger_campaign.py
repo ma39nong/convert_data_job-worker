@@ -84,7 +84,9 @@ def snapshot(pointer):
                          state=status, current=uid == current, error=item.get('error') or downloaded.get('error')))
     pid = live_consumer(root)
     settings = read(Path(pointer).parent/'settings.json', {})
-    return dict(available=True, running=bool(pid), pid=pid, status=state.get('status'),
+    from .progress_observer import processing, download
+    observed = dict(processing=processing(root,pid,current,progress), download=download(download_root,downloads,inventory))
+    return dict(available=True, running=bool(pid), pid=pid, status=state.get('status'), telemetry=observed,
         error=state.get('error'), current=current, progress=progress,
         current_recording=inventory.get(current, {}).get('relative', current),
         download_status=downloads.get('status'),

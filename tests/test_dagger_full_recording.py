@@ -33,6 +33,7 @@ def test_normal_one_recording_across_native_children_and_control_boundaries(tmp_
    if a==6:part['dagger.normal_available'][4]=False
    return part
   def observation(self,ei,cols,row,preprocess=True):
+   assert preprocess is False
    stamp=int(cols['source_timestamp_ns'][row]);value=int((stamp-1_000_000_000)//100_000_000)*4
    return {'images':{'head':np.full((16,16,3),value,np.uint8)},'image_audit':{'source_stamp':stamp}}
  monkeypatch.setattr(training,'NativeLoader',Loader)

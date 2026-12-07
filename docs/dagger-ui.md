@@ -332,3 +332,9 @@ early、retry、roll 按采集日期分别累计，默认每 20 次完整接管�
 ### 完整 normal / RECAP episode
 
 训练 normal 按 source_episode_uid 归并：一次原始录制清洗、对齐后的全部有效行存成一条 LeRobot episode，阶段、执行代次与接管变化不再增加 episode 数。来源原生子段及其行映射保存在 normal_source_segments；dagger.normal_segment_id 标明内部连续区间，bc/recap.max_horizon 仍在各区间内截断。原始纳秒时间严格递增，视频与数值逐帧对应，不插值、不补回删除或无效行。RECAP 保留 normal 的全部行、视频与来源录制边界，一次录制只有一个终止标记；BC 从 normal 提取每次接管，按原因归类，同一次接管即使跨内部连续区间也只生成一条 BC episode。已发布旧包保持原样，新规则仅用于更新后新生成的数据。
+
+### 视频存储分辨率
+
+DAgger normal 与普通遥操导出一致：head、wrist_left、wrist_right 保留原生母本的图像分辨率，不在视频存储阶段统一缩放或补边；interaction 仍由原 ROI 裁剪器输出 224×224。BC 从 normal 提取，RECAP 保留 normal 视频，二者继承同样的尺寸。模型输入缩放仍可在读取阶段通过 NativeLoader 的 preprocess 参数执行，不影响存储格式。
+
+已有完整 normal 可使用 `python -m convest.dagger.training 母本 --out 新目录 --fps 30 --layout reason-recap-v2 --reuse-normal 旧normal目录 --purposes BC RECAP` 修复视频尺寸。该方式验证母本绑定和逐帧来源后，仅恢复三路原图视频；数值表、动作掩码、时间与来源映射逐字节复用，interaction 视频原样复制，不重复运行原始核验、清洗、对齐或 ROI。旧的缩放 normal 不会被新规则当成已完成缓存复用。

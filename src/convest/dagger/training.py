@@ -22,6 +22,7 @@ from .batch import aggregate_stats
 
 RATES=(10,20,30)
 MASK_KEYS=('dagger.action_mask','dagger.action_weight','dagger.max_horizon','dagger.excluded')
+IMAGE_STORAGE_POLICY='native-rgb-interaction224-v1'
 
 
 def ranges(columns,valid,fps):
@@ -175,6 +176,7 @@ def build_normal(source,output,fps,*,clean_recording_edges=False):
     if output.exists():
         result=verify(output);p=json.loads((output/'processing/lineage.json').read_text())
         if p['parent_checksums_sha256']!=binding or result['fps']!=fps or p.get('clean_recording_edges',False)!=clean_recording_edges:raise ValueError('Existing normal source/rate differs')
+        if p.get('image_storage_policy')!=IMAGE_STORAGE_POLICY:raise ValueError('Existing normal uses a different image storage policy; regenerate from native images')
         return result
     if fps not in RATES:raise ValueError('Training rate must be 10, 20 or 30Hz')
     stage=output.with_name('.'+output.name+'-'+uuid.uuid4().hex+'.partial');stage.mkdir(parents=True)
@@ -218,7 +220,7 @@ def build_normal(source,output,fps,*,clean_recording_edges=False):
                 sub={k:v[start:end] for k,v in cols.items()};rows=list(range(start,end))
                 def images(loader=loader,ei=ei,recap=recap,rows=rows):
                     for row in rows:
-                        obs=loader.observation(ei,recap,row,preprocess=True);yield obs['images'],obs['image_audit']
+                        obs=loader.observation(ei,recap,row,preprocess=False);yield obs['images'],obs['image_audit']
                 provenance=dict(source_episode_uid=uid,native_dataset_fingerprint=json.loads((loader.root/'meta/platform_manifest.json').read_text())['dataset_fingerprint'],native_child=ei,parent_rows=rows,context_ref=context_ref,task_result=loader.lineage[uid]['episode'].get('task_result','unknown'),pre_takeover_s=loader.load_plan.get('pre_takeover_s',1.))
                 recordings.setdefault(uid,[]).append((sub,provenance,images))
         from .recording import assemble
@@ -227,7 +229,7 @@ def build_normal(source,output,fps,*,clean_recording_edges=False):
             columns,provenance,images=assemble(parts)
             writer.add(columns,images,provenance);written_uids.add(uid)
     if not writer.offset:raise ValueError('No aligned normal frames')
-    result=writer.finish(binding,source=str(source.resolve()),clean_recording_edges=clean_recording_edges,normal_episode_unit='source_recording_v1')
+    result=writer.finish(binding,source=str(source.resolve()),clean_recording_edges=clean_recording_edges,normal_episode_unit='source_recording_v1',image_storage_policy=IMAGE_STORAGE_POLICY)
     native_verify(source)
     if digest(source/'checksums.sha256')!=binding:raise ValueError('Native source changed')
     output.parent.mkdir(parents=True,exist_ok=True);stage.rename(output);return result
@@ -270,8 +272,13 @@ def derive(normal,output,purpose):
     output.parent.mkdir(parents=True,exist_ok=True);stage.rename(output);return result
 
 
-def build(source,output,fps,purposes,layout='legacy-v1'):
-    output=Path(output);result={'normal':build_normal(source,output/'normal',fps,clean_recording_edges=layout=='reason-recap-v2')}
+def build(source,output,fps,purposes,layout='legacy-v1',reuse_normal=None):
+    output=Path(output)
+    if reuse_normal is not None:
+        from .native_images import restore
+        result={'normal':restore(source,reuse_normal,output/'normal',fps=fps)}
+    else:
+        result={'normal':build_normal(source,output/'normal',fps,clean_recording_edges=layout=='reason-recap-v2')}
     for purpose in purposes:
         if layout=='reason-recap-v2':
             from .purposes_v2 import derive_v2
@@ -285,7 +292,9 @@ if __name__=='__main__':
     p.add_argument('--fps',type=int,choices=RATES);p.add_argument('--purposes',nargs='*',choices=['BC','RECAP'],default=[])
     p.add_argument('--layout',choices=['legacy-v1','reason-recap-v2'],default='legacy-v1')
     p.add_argument('--from-normal',action='store_true',help='Extract selected purposes from an existing normal, without native/MCAP access')
+    p.add_argument('--reuse-normal',type=Path,help='Reuse verified normal tables and interaction videos; restore three original-size cameras from native')
     a=p.parse_args()
+    if a.from_normal and a.reuse_normal:p.error('--reuse-normal cannot be combined with --from-normal')
     if a.from_normal:
         if a.layout=='reason-recap-v2':
             from .purposes_v2 import derive_v2
@@ -293,5 +302,5 @@ if __name__=='__main__':
         else:result={v:derive(a.source,a.out/v,v) for v in a.purposes}
     else:
         if a.fps is None:p.error('--fps is required when building normal')
-        result=build(a.source,a.out,a.fps,a.purposes,a.layout)
+        result=build(a.source,a.out,a.fps,a.purposes,a.layout,reuse_normal=a.reuse_normal)
     print(json.dumps(result))

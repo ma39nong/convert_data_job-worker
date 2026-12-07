@@ -120,6 +120,8 @@ def test_native_mother_to_normal_bc_recap_without_stage_labels(tmp_path,monkeypa
  monkeypatch.setattr(native_workflow,'verify',native_workflow.verify_tree)
  normal=tmp_path/'normal';result=build_normal(bundle,normal,10)
  assert result['frames']>0 and result['episodes']==1
+ features=json.loads((normal/'meta/info.json').read_text())['features']
+ assert all(f['shape']==[48,64,3]for f in features.values()if f['dtype']=='video')
  for purpose in ['BC','RECAP']:
   root=tmp_path/purpose;result=derive_v2(normal,root,purpose)
   for entry in result['outputs'].values():

@@ -112,7 +112,14 @@ def recorder_admission(report, info, *, self_contained, profile=STRICT_PROFILE):
         if profile==RGB_JOINT_PROFILE and row['status']=='fail':
             if code=='DP-001':
                 problems=evidence.get('problems',{})
-                allowed=bool(problems) and not evidence.get('coverage') and all(
+                coverage=evidence.get('coverage',{})
+                healthy=isinstance(coverage,dict) and all(
+                    optional_empty_topic(topic) and isinstance(counts,dict)
+                    and set(counts)=={'frames','decoded'}
+                    and type(counts['frames'])is int and counts['frames']>0
+                    and type(counts['decoded'])is int and counts['decoded']==counts['frames']
+                    for topic,counts in coverage.items())
+                allowed=bool(problems) and healthy and all(
                     optional_empty_topic(topic) and problem=={'issue':'启用的整数深度通道没有消息'}
                     for topic,problem in problems.items())
             elif code=='MD-001':

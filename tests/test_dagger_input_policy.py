@@ -143,6 +143,21 @@ def test_historical_profile_does_not_accept_corrupt_depth_payload():
     with pytest.raises(ValueError):policy.recorder_admission(raw,metadata(),self_contained=True,profile=policy.RGB_JOINT_PROFILE)
 
 
+@pytest.mark.parametrize('decoded', [4895, 4894, 0])
+def test_missing_wrist_depth_with_healthy_head_depth(decoded):
+    raw=report();raw['results'].append(dict(check_id='DP-001',status='fail',counts_toward_verdict=True,
+        evidence=dict(problems={'/devices/cam1/cameras/depth/depth/image_raw/compressedDepth':
+                                {'issue':'启用的整数深度通道没有消息'}},
+                      coverage={'/devices/cam0/cameras/depth/depth/image_raw/compressedDepth':
+                                {'frames':4895,'decoded':decoded}})))
+    with pytest.raises(ValueError):policy.recorder_admission(raw,metadata(),self_contained=True)
+    if decoded==4895:
+        accepted=policy.recorder_admission(raw,metadata(),self_contained=True,profile=policy.RGB_JOINT_PROFILE)
+        assert accepted['original_result']=='rejected'
+        raw['results'][-1]['evidence']['problems']['/devices/cam0/cameras/depth/depth/image_raw/compressedDepth']={'payload_error_count':1}
+    with pytest.raises(ValueError):policy.recorder_admission(raw,metadata(),self_contained=True,profile=policy.RGB_JOINT_PROFILE)
+
+
 def test_required_training_streams_never_waives_model_inputs(tmp_path,monkeypatch):
     from convest.dagger import source
     raw=episode(tmp_path/'raw',interventions=1)

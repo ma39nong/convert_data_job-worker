@@ -122,6 +122,22 @@ def test_native_mother_to_normal_bc_recap_without_stage_labels(tmp_path,monkeypa
  assert result['frames']>0 and result['episodes']==1
  features=json.loads((normal/'meta/info.json').read_text())['features']
  assert all(f['shape']==[48,64,3]for f in features.values()if f['dtype']=='video')
+ # Ordered streaming must select exactly the same pixels/audits as indexed reads,
+ # including repeated targets; restoration must not rerun sampling or ROI.
+ from convest.dagger.native_loader import NativeLoader
+ from convest.dagger.native_images import restore
+ from convest.dagger import native_images
+ monkeypatch.setattr(native_images,'verify_native',native_workflow.verify_tree)
+ loader=NativeLoader(bundle)
+ proof=json.loads((normal/'processing/episode_000000.json').read_text())
+ child=proof['normal_source_segments'][0]['native_child']
+ stamps=np.repeat(proof['source_timestamp_ns'][:3],2)
+ for camera in ['head','wrist_left','wrist_right']:
+  for stamp,(pixels,audit) in zip(stamps,loader.image_sequence(child,camera,stamps)):
+   expected,identity=loader.image(child,camera,int(stamp))
+   assert np.array_equal(pixels,expected) and audit==identity
+  with pytest.raises(ValueError,match='must not decrease'):list(loader.image_sequence(child,camera,stamps[::-1]))
+ restored=tmp_path/'restored';assert restore(bundle,normal,restored,fps=10)['frames']==result['frames']
  for purpose in ['BC','RECAP']:
   root=tmp_path/purpose;result=derive_v2(normal,root,purpose)
   for entry in result['outputs'].values():

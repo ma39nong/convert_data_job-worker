@@ -43,15 +43,18 @@ def restore(source,normal,output,*,fps):
     shapes={}
     for entry in map(json.loads,(normal/'meta/episodes.jsonl').read_text().splitlines()):
         ei=entry['episode_index'];proof=json.loads((normal/f'processing/episode_{ei:06d}.json').read_text())
-        uid=proof['source_episode_uid'];loader=loaders[uid];offset=0;writers={}
+        uid=proof['source_episode_uid'];loader=loaders[uid];offset=0;writers={};streams={}
         if proof.get('normal_episode_unit')!='source_recording_v1':raise ValueError('Reuse requires one recording per normal episode')
+        first_child=proof['normal_source_segments'][0]['native_child']
+        if hasattr(loader,'image_sequence'):
+            streams={camera:iter(loader.image_sequence(first_child,camera,proof['source_timestamp_ns'])) for camera in CAMERAS}
         try:
             for segment in proof['normal_source_segments']:
                 a,b=segment['output_start'],segment['output_end'];child=segment['native_child']
                 if a!=offset or loader.index['training_episodes'][child]['source_episode_uid']!=uid:raise ValueError('Native image mapping differs')
                 for row in range(a,b):
                     for camera in CAMERAS:
-                        pixels,audit=loader.image(child,camera,proof['source_timestamp_ns'][row])
+                        pixels,audit=next(streams[camera]) if streams else loader.image(child,camera,proof['source_timestamp_ns'][row])
                         old=proof['image_audit'][row][camera]
                         if pixels is None or any(audit.get(k)!=old.get(k) for k in FRAME_ID):raise ValueError('Restored image source identity differs')
                         key='observation.images.'+camera
@@ -62,6 +65,7 @@ def restore(source,normal,output,*,fps):
             if offset!=entry['length']:raise ValueError('Incomplete native image mapping')
         finally:
             for writer in writers.values():writer.close()
+            for stream in streams.values():stream.close()
         for camera,writer in writers.items():
             if writer.count!=entry['length']:raise ValueError('Restored video row count differs')
             key='observation.images.'+camera

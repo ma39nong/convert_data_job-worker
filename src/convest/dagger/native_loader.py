@@ -214,6 +214,34 @@ class NativeLoader:
                     break
         raise ValueError('Indexed frame not found after IDR seek')
 
+    def image_sequence(self, episode_index, camera, stamps):
+        """Decode ordered selections once; use the same frame choice as image()."""
+        child=self.index['training_episodes'][episode_index]
+        source=next(s for s in self.index['sources'] if s['source_episode_uid']==child['source_episode_uid']
+                    and camera in (s['camera_id'],s['feature_key'],s['feature_key'].rsplit('.',1)[-1]))
+        key=source['frame_index_path']
+        if key not in self._frames:self._frames[key]=pq.read_table(self.root/key).to_pydict()
+        frames=self._frames[key];times=np.asarray(frames['capture_timestamp_ns'],np.int64)
+        stamps=np.asarray(stamps,np.int64)
+        if np.any(np.diff(stamps)<0):raise ValueError('Sequential image timestamps must not decrease')
+        from .native import nearest
+        ids=nearest(times,stamps)
+        with av.open(str(self.root/source['video_path'])) as video:
+            stream=video.streams.video[0];stream.thread_count=2
+            decoded=iter(video.decode(stream));frame=None;previous=None;pixels=None
+            for i,stamp in zip(ids,stamps):
+                i=int(i);delta=int(times[i])-int(stamp)
+                if 2*abs(delta)>source['sampling_period_ns']:
+                    yield None,{'available':False,'delta_ns':delta};continue
+                target=frames['pts'][i]
+                while frame is None or frame.pts<target:
+                    try:frame=next(decoded)
+                    except StopIteration:raise ValueError('Sequential native image is missing') from None
+                if frame.pts!=target:raise ValueError('Sequential native image PTS differs')
+                if previous!=i:
+                    pixels=rgb_array(frame,self.protocol['video'][source['feature_key']]['color']);previous=i
+                yield pixels,{'available':True,'source_frame_index':i,'capture_timestamp_ns':int(times[i]),'delta_ns':delta}
+
     def configured_cropper(self, uid):
         if uid not in self._croppers:
             from .resources import for_episode

@@ -149,3 +149,22 @@ def test_service_delivers_only_28_and_retains_deferred_native(tmp_path, monkeypa
     assert ledger['uploads_enabled'] is False
     assert ledger['records']['uid1']['local'] == str(native)
     assert ledger['packages']['/202/lerobot/dagger/20261201/A/batch']['state'] == 'PENDING_UPLOAD'
+
+
+def test_pack_size_change_reuses_original_daily_queue(tmp_path, monkeypatch):
+    root = tmp_path/'campaign'; runroot = root/'runs/original'; runroot.mkdir(parents=True)
+    old = dict(source=str(root/'input/20261201'), local_output=str(root/'datasets/20261201'),
+               batch_size=5, bc_batch_size=20, processing='unchanged')
+    write_json(runroot/'spec.json', old)
+    write_json(runroot/'cleanup-policy.json', dict(schema='dagger.cleanup.v1',
+        spec_sha256=digest(runroot/'spec.json'), delete_downloaded_inputs=False,
+        resume_current_queue=True, defer_cleanup=True))
+    monkeypatch.setattr(consumer.config, 'validate', lambda value: value)
+    monkeypatch.setattr(consumer, 'configure', lambda *args: None)
+    def engine(path, cfg):
+        return SimpleNamespace(root=path, cfg=cfg, verify_backup=lambda *args: None)
+    monkeypatch.setattr(consumer, 'Engine', engine)
+    result = consumer.engine_for({'date': '20261201'}, {**old, 'batch_size': 20, 'bc_batch_size': 50}, root, {}, None)
+    assert result.root == runroot
+    assert result.cfg['batch_size'] == 20 and result.cfg['bc_batch_size'] == 50
+    assert json.loads((runroot/'spec.json').read_text()) == old

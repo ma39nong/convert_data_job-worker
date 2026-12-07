@@ -9,6 +9,7 @@ import time
 from zoneinfo import ZoneInfo
 
 from convest.config import digest as object_digest
+from .task_outcome import resolve as resolve_task_outcome
 from .verification_cache import manifest
 from convest.ingest.inputs import require_same
 from .verification_cache import transfer,verify_backup
@@ -49,6 +50,9 @@ class Engine:
         self.state=read(self.root/'state.json',dict(schema_version=1,items={},batches=[]))
         self.transfer=transfer;self.deliver_assets=deliver_assets;self.verify_backup=verify_backup
         for item in self.state['items'].values():
+            if item.get('group') in ('A','B','C','D'):
+                item.setdefault('recorded_task_result',item.get('task_result'))
+                item['task_result']='success' if item['group'] in ('A','B') else 'failure'
             if item['state'] in ('validating','converting'):item['state']='ready'
         self.save()
     def save(self):write_json(self.root/'state.json',self.state)
@@ -68,7 +72,7 @@ class Engine:
                     old=dict(id=identifier,uid=uid,source=str(path),episode=path.name,group=group,signature=sig,
                              snapshot=snap,first_seen=now,raw_state='pending',state='waiting_stable',outputs={},excluded={},error=None)
                     self.state['items'][identifier]=old
-                old.update(source=str(path),group=group,task_result=info.get('task_result'),annotation_status=info.get('annotation_status'))
+                old.update(source=str(path),group=group,recorded_task_result=info.get('task_result'),task_result=resolve_task_outcome(info,group)['task_result'],annotation_status=info.get('annotation_status'))
                 if old['state'] not in ('waiting_stable','waiting_review','waiting_close','ready'):continue
                 if now-old['first_seen']<self.cfg['stable_seconds']:old['state']='waiting_stable';continue
                 if group not in ('A','B','C','D'):

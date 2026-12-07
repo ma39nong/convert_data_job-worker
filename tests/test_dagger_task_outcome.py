@@ -116,3 +116,19 @@ def test_recap_a_b_grade_produces_terminal_success_without_reencoding(tmp_path, 
     assert np.asarray(c['dagger.action_mask']).any()
     for video in (root/'videos').rglob('*.mp4'):
         assert digest(video) == digest(normal/video.relative_to(root))
+
+
+def test_worker_scan_and_resume_show_effective_grade_outcome(tmp_path):
+    from dagger_fixture import episode
+    from test_dagger_workflow import config, engine
+    source = tmp_path/'raw'
+    episode(source, grade='A', result='failure')
+    worker = engine(tmp_path, config(tmp_path, source))
+    worker.scan()
+    item = next(iter(worker.state['items'].values()))
+    assert item['task_result'] == 'success' and item['recorded_task_result'] == 'failure'
+    item['task_result'] = 'unknown'
+    worker.save()
+    resumed = engine(tmp_path, config(tmp_path, source))
+    item = next(iter(resumed.state['items'].values()))
+    assert item['task_result'] == 'success' and item['recorded_task_result'] == 'failure'

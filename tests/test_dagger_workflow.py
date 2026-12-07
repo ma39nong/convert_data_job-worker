@@ -188,7 +188,8 @@ def test_closed_reviewed_execution_failure_remains_recap_data(tmp_path):
     assert item['state']=='converted',item
     assert set(item['outputs'])=={'BC','RECAP'} and any('执行中断' in w for w in item['warnings'])
     rows=pq.read_table(Path(item['outputs']['RECAP'])/'data/chunk-000/episode_000000.parquet').to_pydict()
-    assert not any(rows['dagger.task_success'])
+    assert all(rows['dagger.task_success'])  # Reviewed grade A is a successful task.
+    assert item['task_result']=='success' and item['recorded_task_result']=='failure'
 
 
 def test_old_execution_label_is_informational_but_measured_action_semantics_blocked(tmp_path):

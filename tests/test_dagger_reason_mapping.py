@@ -139,6 +139,14 @@ def test_native_mother_to_normal_bc_recap_without_stage_labels(tmp_path,monkeypa
  loader=NativeLoader(bundle)
  proof=json.loads((normal/'processing/episode_000000.json').read_text())
  child=proof['normal_source_segments'][0]['native_child']
+ sampled=loader.sample_episode(child,purpose='bc',fps=10)
+ indices=list(range(min(5,len(sampled['source_timestamp_ns']))))
+ indexed=[loader.observation(child,sampled,i,preprocess=False,apply_roi=False)for i in indices]
+ sequential=list(loader.observations(child,sampled,indices,preprocess=False,apply_roi=False))
+ for left,right in zip(indexed,sequential):
+  assert left['image_audit']==right['image_audit']
+  assert np.array_equal(left['observation.state'],right['observation.state'])
+  assert all(np.array_equal(left['images'][k],right['images'][k])for k in left['images'])
  stamps=np.repeat(proof['source_timestamp_ns'][:3],2)
  for camera in ['head','wrist_left','wrist_right']:
   for stamp,(pixels,audit) in zip(stamps,loader.image_sequence(child,camera,stamps)):

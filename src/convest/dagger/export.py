@@ -122,7 +122,8 @@ def write_package(episode, output, task_card, *, purpose, cameras, follow_trim_s
     if conformance_report['status'] in ('FAILED', 'INCOMPLETE'):
         from .input_policy import admission_file
         accepted=conformance_report.get('dagger_admission')
-        if not accepted or accepted!=admission_file(conformance_report['report'],episode):
+        if not accepted or accepted!=admission_file(conformance_report['report'],episode,
+                profile=accepted.get('admission_profile','recorder_complete_v1')):
             raise ValueError('录制器核验未通过：'+conformance_report['status'])
     if info['source_type'] in ('eval','deployment'):raise ValueError('Evaluation data is excluded to prevent training leakage')
     if (purpose=='bc' and not info.get('dagger',{}).get('segments') and

@@ -219,8 +219,11 @@ def build_normal(source,output,fps,*,clean_recording_edges=False):
             for start,end in ranges(cols,valid,fps):
                 sub={k:v[start:end] for k,v in cols.items()};rows=list(range(start,end))
                 def images(loader=loader,ei=ei,recap=recap,rows=rows):
-                    for row in rows:
-                        obs=loader.observation(ei,recap,row,preprocess=False);yield obs['images'],obs['image_audit']
+                    if hasattr(loader,'observations'):
+                        for obs in loader.observations(ei,recap,rows,preprocess=False):yield obs['images'],obs['image_audit']
+                    else:
+                        for row in rows:
+                            obs=loader.observation(ei,recap,row,preprocess=False);yield obs['images'],obs['image_audit']
                 provenance=dict(source_episode_uid=uid,native_dataset_fingerprint=json.loads((loader.root/'meta/platform_manifest.json').read_text())['dataset_fingerprint'],native_child=ei,parent_rows=rows,context_ref=context_ref,task_result=loader.lineage[uid]['episode'].get('task_result','unknown'),pre_takeover_s=loader.load_plan.get('pre_takeover_s',1.))
                 recordings.setdefault(uid,[]).append((sub,provenance,images))
         from .recording import assemble

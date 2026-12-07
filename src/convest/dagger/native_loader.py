@@ -265,14 +265,14 @@ class NativeLoader:
                 roi_profile=roi.get('profile','in_hand119_right_truss_v1'))
         return self._croppers[uid]
 
-    def observation(self, episode_index, columns, row, *, cropper=None, preprocess=False, apply_roi=None):
+    def observation(self, episode_index, columns, row, *, cropper=None, preprocess=False, apply_roi=None, sampled_images=None):
         uid=self.index['training_episodes'][episode_index]['source_episode_uid']
         if cropper is None and (apply_roi is True or apply_roi is None and self.load_plan.get('image_mode')=='four'):
             cropper=self.configured_cropper(uid)
         stamp = int(columns['source_timestamp_ns'][row])
         result = {'observation.state': columns['observation.state'][row], 'images': {}, 'image_audit': {}}
         for camera in self.protocol['cameras']:
-            result['images'][camera], result['image_audit'][camera] = self.image(episode_index, camera, stamp)
+            result['images'][camera], result['image_audit'][camera] = (sampled_images[camera] if sampled_images is not None else self.image(episode_index, camera, stamp))
         if cropper is not None:
             head = result['images']['head']
             if head is not None:
@@ -294,6 +294,17 @@ class NativeLoader:
                 canvas[y:y + rh, x:x + rw] = cv2.resize(pixels, (rw, rh), interpolation=cv2.INTER_AREA)
                 result['images'][camera] = canvas
         return result
+
+    def observations(self, episode_index, columns, rows, **kwargs):
+        """Ordered decode with exactly the indexed observation/causal ROI path."""
+        rows=list(rows);stamps=columns['source_timestamp_ns'][rows]
+        streams={camera:iter(self.image_sequence(episode_index,camera,stamps))for camera in self.protocol['cameras']}
+        try:
+            for row in rows:
+                sampled={camera:next(stream)for camera,stream in streams.items()}
+                yield self.observation(episode_index,columns,row,sampled_images=sampled,**kwargs)
+        finally:
+            for stream in streams.values():stream.close()
 
     @staticmethod
     def action_chunk(columns, row, horizon):

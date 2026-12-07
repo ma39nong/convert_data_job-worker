@@ -23,7 +23,7 @@ def defaults():
     # Only reuse statistics whose identity matches the reviewed in-hand119 model.
     candidates=(ROOT/'resources/inhand119/norm_stats.json',Path.home()/'tomato-openpi/assets/tomato_in_hand119_rgb_crop_v3_r1_delta_30hz/norm_stats.json')
     norm_stats=next((str(p) for p in candidates if p.is_file() and file_digest(p)=='8b06358841e0570ff842883ab8a49a0fd3c9be7b68b59820d93741cd8a06ccde'),'')
-    return dict(group_policies=None,schema_version=1,directory_layout=DATED,output_profile=NATIVE,source='',local_output=str(ROOT/'datasets'),
+    return dict(group_policies=None,admission_profile='recorder_complete_v1',schema_version=1,directory_layout=DATED,output_profile=NATIVE,source='',local_output=str(ROOT/'datasets'),
       data_server=dict(host='192.168.10.202',user='user',port=22),
       training_server=dict(host='28',user='mengxiang',port=28),
       raw_root=DATA+'/mcap/sharpa/full-block-more/dagger',
@@ -46,6 +46,7 @@ def validate(value):
         value={**value,'output_profile':LEGACY}
     if isinstance(value,dict):
         value={**value}
+        value.setdefault('admission_profile','recorder_complete_v1')
         value.setdefault('directory_layout',LEGACY_DIRECTORIES)
         value.setdefault('group_policies',None)
         value.setdefault('prompt_templates',None)
@@ -57,6 +58,7 @@ def validate(value):
         for name in ('bc_root','recap_root'):value.setdefault(name,defaults()[name])
     if not isinstance(value,dict) or set(value)!=set(defaults()):raise ValueError('DAgger 设置格式无效')
     cfg=deepcopy(value)
+    if cfg['admission_profile'] not in ('recorder_complete_v1','historical_rgb_joint_v1'):raise ValueError('未知DAgger准入配置')
     if cfg['directory_layout'] not in (DATED,LEGACY_DIRECTORIES):raise ValueError('目录布局无效')
     from .group_policies import validate as validate_groups
     validate_groups(cfg['group_policies'])

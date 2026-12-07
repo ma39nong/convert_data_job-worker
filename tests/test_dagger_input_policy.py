@@ -120,3 +120,37 @@ def test_admission_proof_binds_original_report_metadata_and_folder(tmp_path,chan
     if change:
         with pytest.raises(ValueError):policy.verify_admission(accepted,file,info,group)
     else:policy.verify_admission(accepted,file,info,group)
+
+
+def test_historical_profile_only_allows_absent_unused_auxiliaries():
+    raw=report()
+    raw['results'].extend([
+        dict(check_id='DP-001',status='fail',counts_toward_verdict=True,evidence=dict(
+            problems={'/devices/cam0/cameras/depth/depth/image_raw/compressedDepth':{'issue':'启用的整数深度通道没有消息'}},coverage={})),
+        dict(check_id='MD-001',status='fail',counts_toward_verdict=True,evidence=dict(
+            empty_topics=['/devices/sharpa_left/tactile/index/image/raw','/recording/dispatch'],undeclared_topics=[]))])
+    with pytest.raises(ValueError):policy.recorder_admission(raw,metadata(),self_contained=True)
+    result=policy.recorder_admission(raw,metadata(),self_contained=True,profile=policy.RGB_JOINT_PROFILE)
+    assert result['original_result']=='rejected' and result['format_certification']=='NOT_ASSERTED'
+    assert result['admission_profile']==policy.RGB_JOINT_PROFILE
+    raw['results'][-1]['evidence']['empty_topics'].append('/devices/fr3_left/action/command')
+    with pytest.raises(ValueError):policy.recorder_admission(raw,metadata(),self_contained=True,profile=policy.RGB_JOINT_PROFILE)
+
+
+def test_historical_profile_does_not_accept_corrupt_depth_payload():
+    raw=report();raw['results'].append(dict(check_id='DP-001',status='fail',counts_toward_verdict=True,
+        evidence=dict(problems={'/devices/cam0/cameras/depth/depth/image_raw/compressedDepth':{'issue':'bad RVL'}},coverage={})))
+    with pytest.raises(ValueError):policy.recorder_admission(raw,metadata(),self_contained=True,profile=policy.RGB_JOINT_PROFILE)
+
+
+def test_required_training_streams_never_waives_model_inputs(tmp_path,monkeypatch):
+    from convest.dagger import source
+    raw=episode(tmp_path/'raw',interventions=1)
+    monkeypatch.setattr(source,'camera_topics',lambda p:({'head':'/devices/cam0/cameras/color/color/image_h264','left':'/devices/cam1/cameras/color/color/image_h264','right':'/devices/cam2/cameras/color/color/image_h264'},{}))
+    policy.required_training_streams(raw)
+    import yaml
+    p=raw/'metadata.yaml';doc=yaml.safe_load(p.read_text())
+    for row in doc['rosbag2_bagfile_information']['topics_with_message_count']:
+        if row['topic_metadata']['name']=='/devices/fr3_left/action/command':row['message_count']=0
+    p.write_text(yaml.safe_dump(doc))
+    with pytest.raises(ValueError,match='必需数据流'):policy.required_training_streams(raw)

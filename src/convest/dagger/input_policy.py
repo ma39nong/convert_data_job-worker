@@ -11,6 +11,16 @@ OUTCOME_FIELDS = {'task_result', 'end_reason'}
 REQUIRED_FIELDS = ('schema_version', 'episode_id', 'episode_uid', 'session_id',
                    'recording_id', 'task_id', 'task_description', 'source_type',
                    'source_id', 'start_time_ns', 'end_time_ns')
+STRICT_PROFILE = 'recorder_complete_v1'
+RGB_JOINT_PROFILE = 'historical_rgb_joint_v1'
+
+
+def optional_empty_topic(topic):
+    """Only absent historical auxiliary streams; RGB/joints/ownership never optional."""
+    return (topic in ('/recording/dispatch','/devices/rig/state/dispatch_joints')
+            or topic.startswith('/recording/tactile/')
+            or '/tactile/' in topic and topic.startswith('/devices/sharpa_')
+            or topic.startswith('/devices/cam') and '/cameras/depth/depth/' in topic)
 
 
 def folder_group(source):
@@ -40,12 +50,30 @@ def integrity(source, progress=None):
     return check_integrity(source, progress, lifecycle_reader=lifecycle)
 
 
-def recorder_admission(report, info, *, self_contained):
+def required_training_streams(source):
+    """Historical auxiliary omissions never waive any model input or ownership."""
+    from convest.mcap_input import metadata
+    from .source import camera_topics
+    from .protocol import GROUPS, output_topic
+    meta,_=metadata(source)
+    counts={r['topic_metadata']['name']:r['message_count'] for r in meta['topics_with_message_count']}
+    cameras,_=camera_topics(source)
+    required=set(cameras.values())|{'/devices/rig/action/ownership'}
+    for group in GROUPS:
+        topic=output_topic(group);required.update((topic,topic.replace('/action/command','/state/joints')))
+    missing=sorted(t for t in required if not counts.get(t))
+    if missing:raise ValueError('缺少RGB/58维状态动作/控制归属必需数据流：'+', '.join(missing))
+    if not counts.get('/recording/control_context') and not (Path(source)/'events.jsonl').is_file():
+        raise ValueError('缺少控制模式记录，不能仅凭归属猜测接管')
+
+
+def recorder_admission(report, info, *, self_contained, profile=STRICT_PROFILE):
     """Evaluate original report; waive only outcome fields/status, never other failures.
 
     ST-002 short-circuits on missing labels, so explicitly check its remaining
     requirements too. Incomplete runs and indeterminate checks still block.
     """
+    if profile not in (STRICT_PROFILE,RGB_JOINT_PROFILE):raise ValueError('未知DAgger准入配置')
     if report.get('partial_run') or report.get('verdict', {}).get('result') not in ('certified', 'rejected'):
         raise ValueError('录制端完整核验尚未完成')
     if any(report['verdict'].get(k) for k in ('missing_scenarios', 'unchecked_runs', 'unwaived_scenarios')):
@@ -70,24 +98,35 @@ def recorder_admission(report, info, *, self_contained):
             if not self_contained:
                 refs = info.get('assets') or {}
                 allowed = allowed and all(refs.get(k) for k in ('model_ref', 'calibration_ref', 'devices_ref', 'config_ref'))
+        if profile==RGB_JOINT_PROFILE and row['status']=='fail':
+            if code=='DP-001':
+                problems=evidence.get('problems',{})
+                allowed=bool(problems) and not evidence.get('coverage') and all(
+                    optional_empty_topic(topic) and problem=={'issue':'启用的整数深度通道没有消息'}
+                    for topic,problem in problems.items())
+            elif code=='MD-001':
+                topics=evidence.get('empty_topics',[])
+                allowed=bool(topics) and not evidence.get('undeclared_topics') and all(optional_empty_topic(t)for t in topics)
         if not allowed:
             raise ValueError('DAgger 录制端实质检查未通过：'+code)
         ignored.append(code)
     if (report['verdict']['result'] == 'certified') != (not ignored):
         raise ValueError('录制端报告结论与检查项不一致')
-    return dict(policy=POLICY, status='PASSED', original_result=report['verdict']['result'],
+    result=dict(policy=POLICY, status='PASSED', original_result=report['verdict']['result'],
                 ignored_label_checks=ignored, source_metadata_digest=object_digest(info),
                 self_contained=self_contained, format_certification='NOT_ASSERTED')
+    if profile!=STRICT_PROFILE:result['admission_profile']=profile
+    return result
 
 
-def admission_file(report_file, source):
+def admission_file(report_file, source, *, profile=STRICT_PROFILE):
     source = Path(source)
     report = json.loads(Path(report_file).read_text())
     runs = report.get('runs', [])
     if len(runs) != 1 or Path(runs[0]['episode_dir']).resolve() != source.resolve():
         raise ValueError('DAgger 准入必须绑定当前单条原包')
     result = recorder_admission(report, json.loads((source/'episode.json').read_text()),
-        self_contained=(source/'devices.yaml').is_file() and (source/'configs').is_dir())
+        self_contained=(source/'devices.yaml').is_file() and (source/'configs').is_dir(),profile=profile)
     return dict(result, report_sha256=digest(report_file), effective_group=folder_group(source))
 
 
@@ -97,7 +136,8 @@ def verify_admission(accepted, report_file, info, group):
     runs = report.get('runs', [])
     if len(runs) != 1 or group != folder_group(runs[0]['episode_dir']):
         raise ValueError('DAgger 准入报告分类与来源不一致')
-    expected = recorder_admission(report, info, self_contained=accepted['self_contained'])
+    expected = recorder_admission(report, info, self_contained=accepted['self_contained'],
+                                 profile=accepted.get('admission_profile',STRICT_PROFILE))
     if (any(accepted.get(k) != v for k, v in expected.items())
             or accepted.get('report_sha256') != digest(report_file)
             or accepted.get('effective_group') != group):

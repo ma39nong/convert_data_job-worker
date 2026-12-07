@@ -123,7 +123,8 @@ class Engine:
             evidence=integrity_evidence(source_path,checked)
             compliance=recorder_evidence(source_path,self.root.parent.parent)
             if compliance['status'] in ('FAILED','INCOMPLETE'):
-                compliance['dagger_admission']=admission_file(compliance['report'],source_path)
+                compliance['dagger_admission']=admission_file(compliance['report'],source_path,
+                    profile=self.cfg.get('admission_profile','recorder_complete_v1'))
             report.update(source_integrity=evidence,format_certification=compliance,output_profile=profile)
             item['validation']=dict(source_integrity='PASSED',dagger_business='NOT_APPLICABLE' if profile==NATIVE else report['status'],
                 recorder_conformance='NOT_CERTIFIED_DAGGER_ADMITTED' if compliance.get('dagger_admission') else compliance['status'],output_profile=profile,

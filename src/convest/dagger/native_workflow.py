@@ -11,7 +11,7 @@ import shutil
 import subprocess
 import sys
 import uuid
-from .input_policy import admission_file, verify_admission, folder_group
+from .input_policy import admission_file, verify_admission, folder_group, required_training_streams
 
 import yaml
 
@@ -121,6 +121,8 @@ def verify(root):
             if len(runs)!=1:raise ValueError('DAgger 准入报告必须绑定单条原包')
             matching=[r for r in lineage if str(Path(r['source']).resolve())==str(Path(runs[0]['episode_dir']).resolve())]
             if len(matching)!=1:raise ValueError('DAgger 准入报告与原包来源不一致')
+            if accepted.get('admission_profile','recorder_complete_v1')!=json.loads((root/'load_plan.json').read_text()).get('admission_profile','recorder_complete_v1'):
+                raise ValueError('DAgger准入配置与导出计划不一致')
             verify_admission(accepted,root/file,matching[0]['episode'],
                              json.loads((root/'load_plan.json').read_text()).get('effective_group'))
             if raw['verdict']['result']!='certified':recorder_status='NOT_CERTIFIED_DAGGER_ADMITTED'
@@ -162,7 +164,9 @@ def build(source,output,cfg,*,purposes,guard,progress,roi=None):
     code=run([TOOLS/'recorder-conformance/scripts/run_checks.py','check','--target',audit/'recorder-target.json',
               '--runs',audit/'recorder-runs.json','--out',audit/'recorder'],audit/'recorder.log')
     if code not in (0,1):raise ValueError('录制端核验未完成，原包保留；报告：'+str(audit/'recorder'))
-    write_json(audit/'recorder/dagger-admission.json',admission_file(audit/'recorder/report.json',source))
+    write_json(audit/'recorder/dagger-admission.json',admission_file(audit/'recorder/report.json',source,
+               profile=cfg.get('admission_profile','recorder_complete_v1')))
+    required_training_streams(source)
     progress('native_export');export([source],temporary/'dataset',dagger_policy=True);guard()
     package=temporary/'dataset'
     write_json(audit/'codec-binding.json',dict(package=str(package.resolve()),manifest_sha256=digest(package/'meta/platform_manifest.json')))
@@ -175,7 +179,7 @@ def build(source,output,cfg,*,purposes,guard,progress,roi=None):
               '--codec-binding',audit/'codec-binding.json','--archive',source,'--report',audit/'compat-final.json'],audit/'compat.log')
     if code:raise ValueError('原生成品核验未通过，原包保留；报告：'+str(audit/'compat-final.json'))
     guard()
-    plan=dict(purposes=purposes,effective_group=folder_group(source),image_mode=cfg['image_mode'],prompt_mode=cfg['prompt_mode'],
+    plan=dict(purposes=purposes,admission_profile=cfg.get('admission_profile','recorder_complete_v1'),effective_group=folder_group(source),image_mode=cfg['image_mode'],prompt_mode=cfg['prompt_mode'],
               follow_trim_s=cfg['follow_trim_s'],pre_takeover_s=cfg['pre_takeover_s'],
               fps=30,clean_idle=True,roi=roi or cfg['roi'])
     if cfg.get('prompt_templates') is not None:plan['prompt_templates']=cfg['prompt_templates']

@@ -121,3 +121,30 @@ def test_four_view_load_plan_actually_invokes_causal_roi():
     assert seen[0]['session']=='source-one:0' and seen[0]['offline_causal']
     seen.clear();raw=loader.observation(0,columns,0,apply_roi=False)
     assert len(raw['images'])==3 and not seen
+
+
+def test_sequential_observation_preserves_roi_calls_and_closes_decoders():
+    import numpy as np
+    from convest.dagger.native_loader import NativeLoader
+    loader=NativeLoader.__new__(NativeLoader);loader.load_plan={'image_mode':'four'}
+    loader.index={'training_episodes':[{'source_episode_uid':'one'}]};loader.protocol={'cameras':{'head':'head'}}
+    cols={'source_timestamp_ns':np.array([10,10,20]),'observation.state':np.zeros((3,58))}
+    loader.image=lambda ei,c,stamp:(np.full((4,4,3),stamp,np.uint8),{'stamp':int(stamp)})
+    closed=[]
+    def sequence(ei,c,stamps):
+        try:
+            for stamp in stamps:yield loader.image(ei,c,int(stamp))
+        finally:closed.append(c)
+    loader.image_sequence=sequence
+    class Crop:
+        def __init__(self):self.calls=[];self.last={}
+        def apply(self,obs):
+            self.calls.append(obs['_crop_context']);self.last={'calls':len(self.calls)}
+            return {'observation/interaction_image':obs['observation/image'].copy()}
+    first,second=Crop(),Crop()
+    indexed=[loader.observation(0,cols,i,cropper=first)for i in range(3)]
+    sequential=list(loader.observations(0,cols,range(3),cropper=second))
+    assert first.calls==second.calls and closed==['head']
+    for a,b in zip(indexed,sequential):
+        assert a['image_audit']==b['image_audit']
+        for c in a['images']:np.testing.assert_array_equal(a['images'][c],b['images'][c])

@@ -118,7 +118,8 @@ def test_bad_mother_retains_mcap(tmp_path, monkeypatch):
     assert (source/'data.mcap').exists()
 
 
-def test_service_delivers_only_28_and_retains_deferred_native(tmp_path, monkeypatch):
+@pytest.mark.parametrize('legacy_released', [False, True])
+def test_service_delivers_only_28_and_retains_deferred_native(tmp_path, monkeypatch, legacy_released):
     root = tmp_path/'campaign'; root.mkdir()
     downloads = tmp_path/'downloads'; downloads.mkdir()
     write_json(downloads/'selection.json', {'uids': ['uid1']})
@@ -131,7 +132,7 @@ def test_service_delivers_only_28_and_retains_deferred_native(tmp_path, monkeypa
     (normal/'remove.mp4').write_bytes(b'verified training')
     proofs = [dict(server={'host': '28'}, destination='/training/'+name, files=[], identity=name)
               for name in ('full', 'RECAP')]
-    batch = dict(id='batch', state='completed', members=['item'], error=None,
+    batch = dict(id='batch', state='completed', members=['item'], error=None, payload_released=legacy_released,
                  outputs={'20261201/A/batch': str(native)},
                  training_outputs={'normal/A/batch': str(normal)}, deliveries={},
                  delivery_proofs=dict(zip(['28:normal/A/batch', '28:RECAP/A/batch'], proofs)))
@@ -140,13 +141,16 @@ def test_service_delivers_only_28_and_retains_deferred_native(tmp_path, monkeypa
         lerobot_root='/202/lerobot/dagger', data_server={'host': '202'}),
         state=dict(items={'item': item}, batches=[batch]), seal=lambda **kw: None, save=lambda: None)
     monkeypatch.setattr(consumer, 'bc_tick', lambda *a, **kw: None)
-    monkeypatch.setattr(consumer, 'release_for_batch', lambda *a: None)
+    cleanup_calls = []
+    monkeypatch.setattr(consumer, 'release_for_batch', lambda *a: cleanup_calls.append(a))
     calls = []
     state = {'records': {'uid1': {'status': 'CONVERTED_OR_PENDING'}}}
     consumer.service({'day': engine}, root, state, lambda server, *args: calls.append(server))
     assert calls == [{'host': '28'}, {'host': '28'}]
     assert state['records']['uid1']['status'] == 'COMPLETED'
-    assert (native/'keep.mp4').exists() and not (normal/'remove.mp4').exists()
+    assert (native/'keep.mp4').exists()
+    assert (normal/'remove.mp4').exists() == legacy_released
+    assert len(cleanup_calls) == (0 if legacy_released else 1)
     ledger = json.loads((root/'deferred-202.json').read_text())
     assert ledger['uploads_enabled'] is False
     assert ledger['records']['uid1']['local'] == str(native)

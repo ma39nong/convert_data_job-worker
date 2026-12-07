@@ -170,7 +170,9 @@ def service(engines, root, state, verify_delivery, force=False):
             record.update(status='COMPLETED', proofs=proofs, pending_202=True)
             write_json(root/'status.json', state)
         for batch in engine.state['batches']:
-            if batch.get('training_payload_released') or batch['state'] != 'completed':
+            # The original campaign already journaled and released these
+            # payloads. Do not revalidate deleted BC files on consumer adoption.
+            if batch.get('training_payload_released') or batch.get('payload_released') or batch['state'] != 'completed':
                 continue
             members = [engine.state['items'][key] for key in batch['members']]
             if any(state['records'].get(i['uid'], {}).get('status') != 'COMPLETED' for i in members):

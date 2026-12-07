@@ -4,6 +4,7 @@ Images are decoded from original MCAP, never from deployment preview videos.
 The generated dataset must be consumed by a mask-aware training adapter; see
 load_action_chunk(). It is deliberately not a generic unmasked BC dataset.
 """
+from .task_outcome import resolve as resolve_task_outcome
 import argparse
 from fractions import Fraction
 import json
@@ -202,8 +203,9 @@ def write_package(episode, output, task_card, *, purpose, cameras, follow_trim_s
     for key in ('training_stage_id','training_stage_known','prompt_source'):columns['dagger.'+key]=coarse[key]
     if purpose=='recap':
         columns['dagger.steps_to_end']=(np.cumsum(eligible[::-1])[::-1]-eligible).astype(np.int64)
-        known=info.get('task_result') in ('success','failure')
-        columns['dagger.task_success']=np.full(count,info.get('task_result')=='success')
+        outcome=resolve_task_outcome(info)
+        known=outcome['result_known']
+        columns['dagger.task_success']=np.full(count,outcome['task_result']=='success')
         columns['recap.result_known']=np.full(count,known)
         columns['recap.value_mask']=np.full(count,known)
     temporary=output.with_name('.'+output.name+'-'+uuid.uuid4().hex+'.partial')
@@ -241,7 +243,7 @@ def write_package(episode, output, task_card, *, purpose, cameras, follow_trim_s
             data_path='data/chunk-{episode_chunk:03d}/episode_{episode_index:06d}.parquet',
             video_path='videos/chunk-{episode_chunk:03d}/{video_key}/episode_{episode_index:06d}.mp4'))
         record=dict(episode_index=0,tasks=task_names,length=count,source_episode_uid=info['episode_uid'],
-            task_result=info.get('task_result'),end_reason=info.get('end_reason'),excluded=excluded,
+            task_result=resolve_task_outcome(info)['task_result'],task_outcome=resolve_task_outcome(info),end_reason=info.get('end_reason'),excluded=excluded,
             source_id=info['source_id'],dagger=info.get('dagger'))
         (meta/'episodes.jsonl').write_text(json.dumps(record,ensure_ascii=False)+'\n')
         (meta/'tasks.jsonl').write_text(''.join(json.dumps(dict(task_index=i,task=t),ensure_ascii=False)+'\n' for i,t in enumerate(task_names)))

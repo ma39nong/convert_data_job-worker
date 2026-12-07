@@ -1,6 +1,7 @@
 """BC intervention/reason shards, and complete RECAP from stored normal."""
 import json
 from contextlib import ExitStack
+from .task_outcome import resolve as resolve_task_outcome
 from pathlib import Path
 import uuid
 import av
@@ -116,7 +117,12 @@ def derive_v2(normal,output,purpose):
             out['dagger.action_mask'][sig['reason_id']==4,:]=False;out['dagger.action_weight'][sig['reason_id']==4,:]=0
             out['dagger.excluded']=~out['dagger.action_mask'].any(axis=1)
             for g,(a,b) in enumerate(((0,7),(7,29),(29,36),(36,58))):out['dagger.max_horizon'][~out['dagger.action_mask'][:,a:b].any(axis=1),g]=0
-            known=source.get('task_result') in ('success','failure')
+            outcome=resolve_task_outcome(source)
+            known=outcome['result_known']
+            if not known:
+                out['dagger.action_mask'][:]=False;out['dagger.action_weight'][:]=0
+                out['dagger.max_horizon'][:]=0;out['dagger.excluded'][:]=True
+            out['dagger.task_success']=np.full(n,outcome['task_result']=='success',bool)
             out['recap.result_known']=np.full(n,known,bool)
             out['recap.value_mask']=np.full(n,known,bool)&~np.isin(sig['reason_id'],[reason_id(code) for code,v in mapping.items() if v is None])
             out['recap.advantage_ready']=np.zeros(n,bool)
@@ -145,9 +151,9 @@ def derive_v2(normal,output,purpose):
             out['dagger.steps_to_end']=totals[uid]-1-out['recap.trajectory_index'];terminal=position+n==totals[uid]
             if terminal:
                 out['recap.is_terminal'][-1]=True
-                out['recap.reward_type'][-1]={'success':1,'failure':2}.get(ctx['episode'].get('task_result'),3)
+                out['recap.reward_type'][-1]={'success':1,'failure':2}.get(resolve_task_outcome(ctx['episode'])['task_result'],3)
             positions[uid]+=n
-            lineage=dict(source_episode_uid=uid,context_ref=f'processing/sources/{uid}.json',parent_episode_index=ei,parent_rows=list(range(n)),task_result=ctx['episode'].get('task_result','unknown'),reason_annotations=annotations(ctx['episode']),task_description=ctx['episode'].get('task_description',''),task_id=ctx['episode'].get('task_id'),end_reason=ctx['episode'].get('end_reason'),feedback_definition='human positive; annotated pre-takeover policy negative; F04/other untrusted; not learned advantage')
+            lineage=dict(source_episode_uid=uid,context_ref=f'processing/sources/{uid}.json',parent_episode_index=ei,parent_rows=list(range(n)),task_result=resolve_task_outcome(ctx['episode'])['task_result'],task_outcome=resolve_task_outcome(ctx['episode']),reason_annotations=annotations(ctx['episode']),task_description=ctx['episode'].get('task_description',''),task_id=ctx['episode'].get('task_id'),end_reason=ctx['episode'].get('end_reason'),feedback_definition='human positive; annotated pre-takeover policy negative; F04/other untrusted; not learned advantage')
             writer.add(out,iter([(dict(),a) for a in p['image_audit']]),lineage,video_sources=videos(normal,ei,info))
         result=writer.finish(binding,source=str(normal.resolve()),selection='complete normal; no row removal',paper='https://arxiv.org/abs/2511.14759',reward_definition='Eq.5; failure penalty and per-task scale configured at training; no fabricated critic')
         outputs={'RECAP':dict(path='RECAP',**result)}

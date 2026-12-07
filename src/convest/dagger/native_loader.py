@@ -3,6 +3,7 @@
 30 Hz sampling, supervision masks, action chunks and optional causal ROI are
 computed in memory. No raw archive or publication file is written by this module.
 """
+from .task_outcome import resolve as resolve_task_outcome
 from pathlib import Path
 import json
 
@@ -234,8 +235,9 @@ class NativeLoader:
         if purpose == 'recap':
             eligible = mask.any(axis=1)
             columns['dagger.steps_to_end'] = np.cumsum(eligible[::-1])[::-1] - eligible
-            columns['dagger.task_success'] = np.full(len(timeline), info.get('task_result') == 'success')
-            known = info.get('task_result') in ('success', 'failure')
+            outcome = resolve_task_outcome(info)
+            columns['dagger.task_success'] = np.full(len(timeline), outcome['task_result'] == 'success')
+            known = outcome['result_known']
             columns['recap.result_known'] = np.full(len(timeline), known)
             columns['recap.value_mask'] = np.full(len(timeline), known)
         return columns

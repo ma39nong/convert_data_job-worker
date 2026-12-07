@@ -3,6 +3,7 @@
 Native certification belongs to the immutable upstream bundle. These derivatives
 have their own alignment, selection and source-mapping verification.
 """
+from .task_outcome import resolve as resolve_task_outcome
 from pathlib import Path
 from fractions import Fraction
 import argparse
@@ -193,7 +194,7 @@ def build_normal(source,output,fps,*,clean_recording_edges=False):
             torch.set_num_threads(4)
         for ei,child in enumerate(loader.index['training_episodes']):
             bc=loader.sample_episode(ei,purpose='bc',fps=fps,clean_recording_edges=clean_recording_edges);recap=loader.sample_episode(ei,purpose='recap',fps=fps,clean_recording_edges=clean_recording_edges)
-            if loader.lineage[child['source_episode_uid']]['episode'].get('task_result') not in ('success','failure'):
+            if not resolve_task_outcome(loader.lineage[child['source_episode_uid']]['episode'])['result_known']:
                 recap['dagger.action_mask'][:]=False;recap['dagger.action_weight'][:]=0
                 recap['dagger.max_horizon'][:]=0;recap['dagger.excluded'][:]=True
             if not np.array_equal(bc['source_timestamp_ns'],recap['source_timestamp_ns']):raise ValueError('Purpose clocks differ')
@@ -231,7 +232,7 @@ def build_normal(source,output,fps,*,clean_recording_edges=False):
                     else:
                         for row in rows:
                             obs=loader.observation(ei,recap,row,preprocess=False);yield obs['images'],obs['image_audit']
-                provenance=dict(source_episode_uid=uid,native_dataset_fingerprint=json.loads((loader.root/'meta/platform_manifest.json').read_text())['dataset_fingerprint'],native_child=ei,parent_rows=rows,context_ref=context_ref,task_result=loader.lineage[uid]['episode'].get('task_result','unknown'),pre_takeover_s=loader.load_plan.get('pre_takeover_s',1.))
+                provenance=dict(source_episode_uid=uid,native_dataset_fingerprint=json.loads((loader.root/'meta/platform_manifest.json').read_text())['dataset_fingerprint'],native_child=ei,parent_rows=rows,context_ref=context_ref,task_result=resolve_task_outcome(loader.lineage[uid]['episode'])['task_result'],task_outcome=resolve_task_outcome(loader.lineage[uid]['episode']),pre_takeover_s=loader.load_plan.get('pre_takeover_s',1.))
                 recordings.setdefault(uid,[]).append((sub,provenance,images))
         from .recording import assemble
         for uid,parts in recordings.items():

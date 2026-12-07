@@ -351,6 +351,8 @@ DAgger normal 与普通遥操导出一致：head、wrist_left、wrist_right 保�
 
 ## 历史录制的本地归并任务
 
+当前本地下载消费流程显式使用 `admission_profile=rgb_joint_v1`：训练必需输入为 RGB、关节状态/动作与控制记录，深度仅保留在原包中，不写入训练视频列。原录制器深度专项 DP-001/002/003 结果（包括失败或未核实）原样保存在 `optional_modalities.depth.checks`，缺失深度的引用为 `missing_streams` 中的 null；不把深度认定为合格，也不据此阻断已独立验收的 RGB 训练。通用容器完整性、RGB、关节、时间与控制检查不豁免。旧 `historical_rgb_joint_v1` 和 `recorder_complete_v1` 规则保持不变，旧母本按自身验收凭据复用；原每日队列、原冻结 spec 和既有成品不重建。
+
 `python -m convest.dagger.local_campaign` 使用逐UID计划，先 `--mode pilot --pilot-uid UID` 验证真实小批，再以同一 `--root` 执行 `--mode remaining --accepted-state 原交付state.json`。小批交付及原包归档验收标记绑定当前代码recipe；未通过不能启动剩余数据。已有18条UID直接复用其原交付凭据，不进入下载转换；C/D独立归档和BC筛选，不进入完整full/RECAP。
 
 用户授权的第一批历史录制可显式使用 `admission_profile=historical_rgb_joint_v1`：仅接纳没有消息的历史深度、触觉及辅助dispatch日志通道。三路RGB、四组关节状态/命令（58维）、控制归属/上下文仍必需；非空但损坏的深度负载、缺少模型必需输入及其他检查失败仍拦截。默认配置仍为 `recorder_complete_v1`，普通转换不受影响。完整录制器原始rejected报告保留，专用准入通过不等于完整录制器认证通过。

@@ -1,5 +1,6 @@
 """DAgger-only admission. Raw labels/reports remain unchanged, never certified by waiver."""
 import json
+from copy import deepcopy
 from pathlib import Path
 
 from convest.config import digest as object_digest
@@ -15,6 +16,8 @@ REQUIRED_FIELDS = ('schema_version', 'episode_id', 'episode_uid', 'session_id',
                    'source_id', 'start_time_ns', 'end_time_ns')
 STRICT_PROFILE = 'recorder_complete_v1'
 RGB_JOINT_PROFILE = 'historical_rgb_joint_v1'
+RGB_TRAINING_PROFILE = 'rgb_joint_v1'
+OPTIONAL_DEPTH_CHECKS = frozenset(('DP-001', 'DP-002', 'DP-003'))
 
 
 def optional_empty_topic(topic):
@@ -79,13 +82,15 @@ def required_training_streams(source):
 
 
 def recorder_admission(report, info, *, self_contained, profile=STRICT_PROFILE):
-    """Evaluate original report; waive only outcome fields/status, never other failures.
+    """Evaluate the original report against the explicitly selected input contract.
 
     ST-002 short-circuits on missing labels, so explicitly check its remaining
-    requirements too. Incomplete runs and indeterminate checks still block.
+    requirements too. Partial runs and mandatory indeterminate checks still block.
+    Only rgb_joint_v1 separates dedicated depth checks from RGB training admission.
     """
-    if profile not in (STRICT_PROFILE,RGB_JOINT_PROFILE):raise ValueError('未知DAgger准入配置')
-    if report.get('partial_run') or report.get('verdict', {}).get('result') not in ('certified', 'rejected'):
+    if profile not in (STRICT_PROFILE,RGB_JOINT_PROFILE,RGB_TRAINING_PROFILE):raise ValueError('未知DAgger准入配置')
+    results=('certified','rejected','incomplete') if profile==RGB_TRAINING_PROFILE else ('certified','rejected')
+    if report.get('partial_run') or report.get('verdict', {}).get('result') not in results:
         raise ValueError('录制端完整核验尚未完成')
     if any(report['verdict'].get(k) for k in ('missing_scenarios', 'unchecked_runs', 'unwaived_scenarios')):
         raise ValueError('录制端报告缺少完整场景证据')
@@ -109,7 +114,12 @@ def recorder_admission(report, info, *, self_contained, profile=STRICT_PROFILE):
             if not self_contained:
                 refs = info.get('assets') or {}
                 allowed = allowed and all(refs.get(k) for k in ('model_ref', 'calibration_ref', 'devices_ref', 'config_ref'))
-        if profile==RGB_JOINT_PROFILE and row['status']=='fail':
+        if profile==RGB_TRAINING_PROFILE and code in OPTIONAL_DEPTH_CHECKS and row['status'] in ('fail','indeterminate'):
+            # The original recorder result is retained. Depth is not an input
+            # to this training contract, so its dedicated checks cannot certify
+            # or reject RGB/joint training. All shared/required checks still run.
+            allowed=True
+        elif profile in (RGB_JOINT_PROFILE,RGB_TRAINING_PROFILE) and row['status']=='fail':
             if code=='DP-001':
                 problems=evidence.get('problems',{})
                 coverage=evidence.get('coverage',{})
@@ -135,6 +145,13 @@ def recorder_admission(report, info, *, self_contained, profile=STRICT_PROFILE):
                 ignored_label_checks=ignored, source_metadata_digest=object_digest(info),
                 self_contained=self_contained, format_certification='NOT_ASSERTED')
     if profile!=STRICT_PROFILE:result['admission_profile']=profile
+    if profile==RGB_TRAINING_PROFILE:
+        depth=[{k:deepcopy(row[k])for k in ('check_id','status','message','evidence')if k in row}
+               for row in report.get('results',[])if row['check_id'] in OPTIONAL_DEPTH_CHECKS]
+        missing={topic:None for row in depth for topic,problem in row.get('evidence',{}).get('problems',{}).items()
+                 if problem=={'issue':'启用的整数深度通道没有消息'}}
+        result['training_input_contract']=dict(required=['rgb','joint_state','joint_action','control'],depth=False)
+        result['optional_modalities']=dict(depth=dict(used_for_training=False,missing_streams=missing,checks=depth))
     return result
 
 

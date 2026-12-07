@@ -58,7 +58,7 @@ def validate(value):
         for name in ('bc_root','recap_root'):value.setdefault(name,defaults()[name])
     if not isinstance(value,dict) or set(value)!=set(defaults()):raise ValueError('DAgger 设置格式无效')
     cfg=deepcopy(value)
-    if cfg['admission_profile'] not in ('recorder_complete_v1','historical_rgb_joint_v1'):raise ValueError('未知DAgger准入配置')
+    if cfg['admission_profile'] not in ('recorder_complete_v1','historical_rgb_joint_v1','rgb_joint_v1'):raise ValueError('未知DAgger准入配置')
     if cfg['directory_layout'] not in (DATED,LEGACY_DIRECTORIES):raise ValueError('目录布局无效')
     from .group_policies import validate as validate_groups
     validate_groups(cfg['group_policies'])

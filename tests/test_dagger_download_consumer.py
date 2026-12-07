@@ -157,10 +157,11 @@ def test_service_delivers_only_28_and_retains_deferred_native(tmp_path, monkeypa
     assert ledger['packages']['/202/lerobot/dagger/20261201/A/batch']['state'] == 'PENDING_UPLOAD'
 
 
-def test_pack_size_change_reuses_original_daily_queue(tmp_path, monkeypatch):
+@pytest.mark.parametrize('profile', ['historical_rgb_joint_v1','rgb_joint_v1'])
+def test_pack_size_change_reuses_original_daily_queue(tmp_path, monkeypatch, profile):
     root = tmp_path/'campaign'; runroot = root/'runs/original'; runroot.mkdir(parents=True)
     old = dict(source=str(root/'input/20261201'), local_output=str(root/'datasets/20261201'),
-               batch_size=5, bc_batch_size=20, processing='unchanged')
+               batch_size=5, bc_batch_size=20, processing='unchanged',admission_profile='historical_rgb_joint_v1')
     write_json(runroot/'spec.json', old)
     write_json(runroot/'cleanup-policy.json', dict(schema='dagger.cleanup.v1',
         spec_sha256=digest(runroot/'spec.json'), delete_downloaded_inputs=False,
@@ -170,7 +171,8 @@ def test_pack_size_change_reuses_original_daily_queue(tmp_path, monkeypatch):
     def engine(path, cfg):
         return SimpleNamespace(root=path, cfg=cfg, verify_backup=lambda *args: None)
     monkeypatch.setattr(consumer, 'Engine', engine)
-    result = consumer.engine_for({'date': '20261201'}, {**old, 'batch_size': 20, 'bc_batch_size': 50}, root, {}, None)
+    result = consumer.engine_for({'date': '20261201'}, {**old, 'batch_size': 20, 'bc_batch_size': 50,'admission_profile':profile}, root, {}, None)
     assert result.root == runroot
     assert result.cfg['batch_size'] == 20 and result.cfg['bc_batch_size'] == 50
+    assert result.cfg['admission_profile']==profile
     assert json.loads((runroot/'spec.json').read_text()) == old

@@ -20,6 +20,7 @@ from .local_campaign import proofs_for, strip_payload
 from .verification_cache import verify_backup
 from .training_transport import load_delivery, load_relay, configure, verifier
 from .worker import Engine
+from .input_policy import RGB_JOINT_PROFILE, RGB_TRAINING_PROFILE
 
 STOP = False
 TERMINAL_DOWNLOAD = {'COMPLETED', 'NEEDS_ATTENTION'}
@@ -59,10 +60,16 @@ def engine_for(row, cfg, root, delivery, relay):
                      local_output=str(root/'datasets'/row['date']))
     effective = config.validate(effective)
     compatible = []
+    def queue_settings(value):
+        value={k:v for k,v in value.items()if k not in ('batch_size','bc_batch_size')}
+        # Keep the frozen old specification and accepted mothers intact. Only
+        # future admissions use the explicit RGB-only input contract.
+        if value.get('admission_profile') in (RGB_JOINT_PROFILE,RGB_TRAINING_PROFILE):
+            value['admission_profile']=RGB_TRAINING_PROFILE
+        return value
     for spec in (root/'runs').glob('*/spec.json'):
         policy = load_policy(spec.parent)
-        if policy and policy.get('resume_current_queue') and same_processing({k: v for k, v in read(spec).items() if k not in ('batch_size', 'bc_batch_size')},
-                          {k: v for k, v in effective.items() if k not in ('batch_size', 'bc_batch_size')}):
+        if policy and policy.get('resume_current_queue') and same_processing(queue_settings(read(spec)),queue_settings(effective)):
             compatible.append(spec.parent)
     if len(compatible) > 1:
         raise ValueError('Multiple matching original daily queues')
@@ -201,7 +208,7 @@ def run(plan_file, settings, root, download_root, relay_file, release_below_gib=
             raise ValueError('Local download selection differs from admitted A/B plan')
         cfg = config.validate(read(settings))
         cfg.update(upload_raw=False, upload_202=False, upload_28=True, group_policies=None,
-                   stable_seconds=0, admission_profile='historical_rgb_joint_v1')
+                   stable_seconds=0, admission_profile=RGB_TRAINING_PROFILE)
         cfg['roi']['device'] = 'cuda'
         from convest.gui.config import ROOT as GUI_ROOT
         delivery = load_delivery(GUI_ROOT/'settings.json'); relay = load_relay(relay_file, delivery)

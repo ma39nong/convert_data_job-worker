@@ -143,6 +143,40 @@ def test_historical_profile_does_not_accept_corrupt_depth_payload():
     with pytest.raises(ValueError):policy.recorder_admission(raw,metadata(),self_contained=True,profile=policy.RGB_JOINT_PROFILE)
 
 
+@pytest.mark.parametrize('code', ['DP-001','DP-003'])
+@pytest.mark.parametrize('status', ['fail','indeterminate'])
+def test_rgb_training_retains_optional_depth_errors_without_certifying_them(code,status):
+    raw=report();row=dict(check_id=code,status=status,counts_toward_verdict=True,
+        message='depth failed',evidence={'problems':{'/devices/cam0/cameras/depth/depth/image_raw/compressedDepth':{'payload_error_count':1}}})
+    raw['results'].append(row);before=deepcopy(raw)
+    result=policy.recorder_admission(raw,metadata(),self_contained=True,profile=policy.RGB_TRAINING_PROFILE)
+    assert result['original_result']=='rejected' and result['format_certification']=='NOT_ASSERTED'
+    assert result['training_input_contract']['depth'] is False
+    assert result['optional_modalities']['depth']['checks']==[{k:v for k,v in row.items()if k!='counts_toward_verdict'}]
+    assert raw==before
+    with pytest.raises(ValueError):policy.recorder_admission(raw,metadata(),self_contained=True,profile=policy.RGB_JOINT_PROFILE)
+
+
+def test_rgb_training_marks_missing_depth_as_null_and_accepts_only_optional_incompleteness():
+    raw=report();raw['results']=[{**r,'status':'pass'}for r in raw['results']]
+    raw['verdict']['result']='incomplete'
+    raw['results'].append(dict(check_id='DP-001',status='indeterminate',counts_toward_verdict=True,
+        evidence={'problems':{'/devices/cam1/cameras/depth/depth/image_raw/compressedDepth':{'issue':'启用的整数深度通道没有消息'}}}))
+    result=policy.recorder_admission(raw,metadata(),self_contained=True,profile=policy.RGB_TRAINING_PROFILE)
+    assert result['optional_modalities']['depth']['missing_streams']=={'/devices/cam1/cameras/depth/depth/image_raw/compressedDepth':None}
+    assert result['original_result']=='incomplete'
+    raw['partial_run']=True
+    with pytest.raises(ValueError):policy.recorder_admission(raw,metadata(),self_contained=True,profile=policy.RGB_TRAINING_PROFILE)
+
+
+@pytest.mark.parametrize('code', ['MC-001','RV-001','TS-001','ST-004','ST-005','MD-001'])
+@pytest.mark.parametrize('status', ['fail','indeterminate'])
+def test_rgb_training_still_blocks_mandatory_integrity_rgb_time_and_missing_streams(code,status):
+    raw=report();raw['results'].append(dict(check_id=code,status=status,counts_toward_verdict=True,
+        evidence={'empty_topics':['/devices/cam0/cameras/color/color/image_h264']}))
+    with pytest.raises(ValueError):policy.recorder_admission(raw,metadata(),self_contained=True,profile=policy.RGB_TRAINING_PROFILE)
+
+
 @pytest.mark.parametrize('decoded', [4895, 4894, 0])
 def test_missing_wrist_depth_with_healthy_head_depth(decoded):
     raw=report();raw['results'].append(dict(check_id='DP-001',status='fail',counts_toward_verdict=True,

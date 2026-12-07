@@ -87,6 +87,36 @@ def base_columns(c):
     return {k:v for k,v in c.items() if not k.startswith(('bc.','recap.')) and k not in ('index','episode_index','frame_index','timestamp')}
 
 
+def recap_columns(c,ctx,sig,mapping):
+    """Build RECAP supervision from normal rows without reading images."""
+    source=ctx['episode'];n=len(c['action'])
+    accepted_codes={k for k,v in mapping.items() if v is not None}
+    # Every normal row stays. Only action supervision is masked.
+    out=base_columns(c)
+    for key in MASK_KEYS:out[key]=c['recap.'+key.removeprefix('dagger.')].copy()
+    # Operator mistakes and unknown-reason human actions are not expert positives.
+    human=sig['ownership']==2
+    accepted=np.isin(sig['reason_id'],[reason_id(code) for code in accepted_codes])
+    expanded=np.repeat(human&~accepted[:,None],[7,22,7,22],axis=1)
+    out['dagger.action_mask'][expanded]=False;out['dagger.action_weight'][expanded]=0
+    out['dagger.action_mask'][sig['reason_id']==4,:]=False;out['dagger.action_weight'][sig['reason_id']==4,:]=0
+    out['dagger.excluded']=~out['dagger.action_mask'].any(axis=1)
+    for g,(a,b) in enumerate(((0,7),(7,29),(29,36),(36,58))):out['dagger.max_horizon'][~out['dagger.action_mask'][:,a:b].any(axis=1),g]=0
+    outcome=resolve_task_outcome(source,ctx.get('effective_group'))
+    known=outcome['result_known']
+    if not known:
+        out['dagger.action_mask'][:]=False;out['dagger.action_weight'][:]=0
+        out['dagger.max_horizon'][:]=0;out['dagger.excluded'][:]=True
+    out['dagger.task_success']=np.full(n,outcome['task_result']=='success',bool)
+    out['recap.result_known']=np.full(n,known,bool)
+    out['recap.value_mask']=np.full(n,known,bool)&~np.isin(sig['reason_id'],[reason_id(code) for code,v in mapping.items() if v is None])
+    out['recap.advantage_ready']=np.zeros(n,bool)
+    out['recap.is_terminal']=np.zeros(n,bool)
+    out['recap.trajectory_index']=np.zeros(n,np.int64)
+    out['recap.reward_type']=np.zeros(n,np.int8) # step cost; terminal assigned below
+    return out
+
+
 def derive_v2(normal,output,purpose):
     normal=Path(normal);output=Path(output);parent=verify(normal);binding=digest(normal/'checksums.sha256')
     if parent['variant']!='normal' or purpose not in ('BC','RECAP'):raise ValueError('normal parent required')
@@ -106,29 +136,7 @@ def derive_v2(normal,output,purpose):
         for key,v in sig.items():c['dagger.'+key]=v
         registry=annotations(source);reason_codes.update(mapping);reason_codes.update(r['code'] for r in registry.values() if r.get('code'))
         if purpose=='RECAP':
-            # Every normal row stays. Only action supervision is masked.
-            out=base_columns(c)
-            for key in MASK_KEYS:out[key]=c['recap.'+key.removeprefix('dagger.')].copy()
-            # Operator mistakes and unknown-reason human actions are not expert positives.
-            human=sig['ownership']==2
-            accepted=np.isin(sig['reason_id'],[reason_id(code) for code in accepted_codes])
-            expanded=np.repeat(human&~accepted[:,None],[7,22,7,22],axis=1)
-            out['dagger.action_mask'][expanded]=False;out['dagger.action_weight'][expanded]=0
-            out['dagger.action_mask'][sig['reason_id']==4,:]=False;out['dagger.action_weight'][sig['reason_id']==4,:]=0
-            out['dagger.excluded']=~out['dagger.action_mask'].any(axis=1)
-            for g,(a,b) in enumerate(((0,7),(7,29),(29,36),(36,58))):out['dagger.max_horizon'][~out['dagger.action_mask'][:,a:b].any(axis=1),g]=0
-            outcome=resolve_task_outcome(source)
-            known=outcome['result_known']
-            if not known:
-                out['dagger.action_mask'][:]=False;out['dagger.action_weight'][:]=0
-                out['dagger.max_horizon'][:]=0;out['dagger.excluded'][:]=True
-            out['dagger.task_success']=np.full(n,outcome['task_result']=='success',bool)
-            out['recap.result_known']=np.full(n,known,bool)
-            out['recap.value_mask']=np.full(n,known,bool)&~np.isin(sig['reason_id'],[reason_id(code) for code,v in mapping.items() if v is None])
-            out['recap.advantage_ready']=np.zeros(n,bool)
-            out['recap.is_terminal']=np.zeros(n,bool)
-            out['recap.trajectory_index']=np.zeros(n,np.int64)
-            out['recap.reward_type']=np.zeros(n,np.int8) # step cost; terminal assigned below
+            out=recap_columns(c,ctx,sig,mapping)
             records.append((ei,c,p,out,uid,ctx));totals[uid]=totals.get(uid,0)+n
         else:
             for identifier,r in registry.items():
@@ -151,9 +159,9 @@ def derive_v2(normal,output,purpose):
             out['dagger.steps_to_end']=totals[uid]-1-out['recap.trajectory_index'];terminal=position+n==totals[uid]
             if terminal:
                 out['recap.is_terminal'][-1]=True
-                out['recap.reward_type'][-1]={'success':1,'failure':2}.get(resolve_task_outcome(ctx['episode'])['task_result'],3)
+                out['recap.reward_type'][-1]={'success':1,'failure':2}.get(resolve_task_outcome(ctx['episode'],ctx.get('effective_group'))['task_result'],3)
             positions[uid]+=n
-            lineage=dict(source_episode_uid=uid,context_ref=f'processing/sources/{uid}.json',parent_episode_index=ei,parent_rows=list(range(n)),task_result=resolve_task_outcome(ctx['episode'])['task_result'],task_outcome=resolve_task_outcome(ctx['episode']),reason_annotations=annotations(ctx['episode']),task_description=ctx['episode'].get('task_description',''),task_id=ctx['episode'].get('task_id'),end_reason=ctx['episode'].get('end_reason'),feedback_definition='human positive; annotated pre-takeover policy negative; F04/other untrusted; not learned advantage')
+            lineage=dict(source_episode_uid=uid,context_ref=f'processing/sources/{uid}.json',parent_episode_index=ei,parent_rows=list(range(n)),task_result=resolve_task_outcome(ctx['episode'],ctx.get('effective_group'))['task_result'],task_outcome=resolve_task_outcome(ctx['episode'],ctx.get('effective_group')),reason_annotations=annotations(ctx['episode']),task_description=ctx['episode'].get('task_description',''),task_id=ctx['episode'].get('task_id'),end_reason=ctx['episode'].get('end_reason'),feedback_definition='human positive; annotated pre-takeover policy negative; F04/other untrusted; not learned advantage')
             writer.add(out,iter([(dict(),a) for a in p['image_audit']]),lineage,video_sources=videos(normal,ei,info))
         result=writer.finish(binding,source=str(normal.resolve()),selection='complete normal; no row removal',paper='https://arxiv.org/abs/2511.14759',reward_definition='Eq.5; failure penalty and per-task scale configured at training; no fabricated critic')
         outputs={'RECAP':dict(path='RECAP',**result)}

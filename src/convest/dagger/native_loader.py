@@ -235,7 +235,7 @@ class NativeLoader:
         if purpose == 'recap':
             eligible = mask.any(axis=1)
             columns['dagger.steps_to_end'] = np.cumsum(eligible[::-1])[::-1] - eligible
-            outcome = resolve_task_outcome(info)
+            outcome = resolve_task_outcome(info, self.load_plan.get('effective_group'))
             columns['dagger.task_success'] = np.full(len(timeline), outcome['task_result'] == 'success')
             known = outcome['result_known']
             columns['recap.result_known'] = np.full(len(timeline), known)

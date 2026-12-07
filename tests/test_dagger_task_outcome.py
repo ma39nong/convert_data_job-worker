@@ -75,3 +75,44 @@ def test_actual_recap_and_bc_keep_valid_rows_and_separate_outcome(tmp_path, monk
     assert set(index['outputs']) == {'F01_early', 'F02_retry', 'F03_roll'}
     assert all(v['episodes'] == 1 for v in index['outputs'].values())
     assert digest(normal/'checksums.sha256') == before
+
+
+@pytest.mark.parametrize('grade,expected', [('A', 'success'), ('B', 'success'), ('C', 'failure'), ('D', 'failure')])
+def test_reviewed_grade_overrides_legacy_outcome_and_recording_incident(grade, expected):
+    episode = dict(task_result='failure', quality=dict(grade=grade,
+                   execution=dict(outcome='FAILED', recorder_closed=False),
+                   operator_review=dict(outcome='failure')))
+    before = copy.deepcopy(episode)
+    result = resolve(episode)
+    assert result['task_result'] == expected and result['result_known']
+    assert result['quality_grade'] == grade
+    assert result['recording_incident']
+    assert result['source'] == 'quality.grade'
+    assert episode == before
+
+
+def test_effective_group_is_the_final_reviewed_classification():
+    result = resolve({'task_result': 'failure', 'quality': {'grade': 'D'}}, 'B')
+    assert result['task_result'] == 'success' and result['quality_grade'] == 'B'
+    assert result['source'] == 'effective_group'
+
+
+def test_recap_a_b_grade_produces_terminal_success_without_reencoding(tmp_path, monkeypatch):
+    normal = tmp_path/'normal'
+    fixture(normal)
+    original_context = purposes_v2.context
+    def context(root, provenance):
+        ctx = original_context(root, provenance)
+        ctx['effective_group'] = 'B'
+        ctx['episode'].update(task_result=None, quality={'grade': 'D', 'execution': {'outcome': 'FAILED'}})
+        return ctx
+    monkeypatch.setattr(purposes_v2, 'context', context)
+    purposes_v2.derive_v2(normal, tmp_path/'recap', 'RECAP')
+    root = tmp_path/'recap/RECAP'
+    c = pq.read_table(root/'data/chunk-000/episode_000000.parquet').to_pydict()
+    assert all(c['recap.result_known']) and all(c['dagger.task_success'])
+    assert c['recap.reward_type'] == [0]*47+[1]
+    assert np.asarray(c['recap.value_mask']).any()
+    assert np.asarray(c['dagger.action_mask']).any()
+    for video in (root/'videos').rglob('*.mp4'):
+        assert digest(video) == digest(normal/video.relative_to(root))

@@ -164,7 +164,8 @@ def test_native_mother_to_normal_bc_recap_without_stage_labels(tmp_path,monkeypa
     assert {task_map[i] for i in c['task_index']}=={custom['goal']}
     assert not any(c['dagger.training_stage_known']) and set(c['coarse_stage_index'])=={0}
     if purpose=='RECAP' and historical:
-     assert not any(c['recap.result_known']) and not any(c['recap.value_mask'])
+     assert all(c['recap.result_known']) and any(c['recap.value_mask'])
+     assert all(c['dagger.task_success']) and c['recap.reward_type'][-1]==1
    if purpose=='BC':
     provenance=json.loads((package/'processing/episode_000000.json').read_text())
     assert provenance['quality_grade']=='A'

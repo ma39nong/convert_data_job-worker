@@ -33,3 +33,26 @@ def test_unbound_dashboard_does_not_discover_or_start_jobs(tmp_path, monkeypatch
     def forbidden(*args): raise AssertionError('No campaign was bound')
     monkeypatch.setattr(view, 'live_consumer', forbidden)
     assert view.snapshot(tmp_path/'missing.json')=={'available': False}
+
+
+def test_attached_snapshot_uses_existing_ui_fields_and_current_previews(tmp_path, monkeypatch):
+    pointer=tmp_path/'campaign-current.json'; root=tmp_path/'campaign'
+    write_json(pointer, {'root': str(root)})
+    write_json(root/'status.json', {'records': {}})
+    source=root/'datasets/day/mother'; source.mkdir(parents=True)
+    run='a'*20; key='b'*24
+    item=dict(id=key,uid='current',state='converted',outputs={'NATIVE': str(source)})
+    write_json(root/'runs'/run/'state.json', {'items': {key:item}})
+    current=dict(available=True,running=True,pid=100,error=None,progress={'phase':'native_audit'},
+        current_recording='early/A/episode1',download_root='/download/data',output_root=str(root/'datasets'),
+        batch_size=20,bc_batch_size=50,gui_items=[item],gui_batches=[],gui_bc_queue={},pending_full=1)
+    monkeypatch.setattr(view,'snapshot',lambda p:current)
+    old=dict(settings={'source':'old'},runtime={'state':'stopped'},items=[{'uid':'old'}],batches=[],bc_queue={},progress={},pending=0)
+    adapted=view.attached_snapshot(old,pointer)
+    assert adapted['runtime']['state']=='running' and adapted['runtime']['attached']
+    assert adapted['settings']['source']=='/download/data' and not adapted['settings']['upload_202']
+    assert adapted['items']==[item] and '202 暂缓上传' in adapted['progress']['episode']
+    assert view.package(pointer,'campaign-'+run+'-'+key)==source
+    import pytest
+    with pytest.raises(ValueError,match='Invalid'):
+        view.package(pointer,'campaign-../../outside-'+key)

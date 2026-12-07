@@ -31,6 +31,11 @@ class Server(ThreadingHTTPServer):
             from convest.dagger.manager import Manager as DaggerManager
             self._dagger=DaggerManager()
         return self._dagger
+    def dagger_snapshot(self):
+        from .dagger_campaign import attached_snapshot
+        from convest.dagger.config import ROOT as DAGGER_ROOT
+        return attached_snapshot(self.dagger.snapshot(), DAGGER_ROOT/'campaign-current.json')
+
     def server_close(self):
         self.cleanup_stopped.set()
         super().server_close()
@@ -53,13 +58,25 @@ class Handler(BaseHTTPRequestHandler):
             if route.path=='/api/bootstrap':return self.send({'app':'convert-data-workflow','token':self.server.token,'snapshot':self.server.manager.snapshot()})
             if route.path=='/api/status':return self.send(self.server.manager.snapshot())
             if route.path=='/api/logs':return self.send({'text':self.server.manager.logs(query.get('task',[''])[0])})
-            if route.path=='/api/dagger/bootstrap':return self.send({'token':self.server.token,'snapshot':self.server.dagger.snapshot()})
-            if route.path=='/api/dagger/status':return self.send(self.server.dagger.snapshot())
+            if route.path=='/api/dagger/bootstrap':return self.send({'token':self.server.token,'snapshot':self.server.dagger_snapshot()})
+            if route.path=='/api/dagger/status':return self.send(self.server.dagger_snapshot())
             if route.path=='/api/dagger/campaign':
                 from .dagger_campaign import snapshot
                 from convest.dagger.config import ROOT as DAGGER_ROOT
                 return self.send(snapshot(DAGGER_ROOT/'campaign-current.json'))
-            if route.path=='/api/dagger/logs':return self.send({'text':self.server.dagger.logs()})
+            if route.path=='/api/dagger/logs':
+                from .dagger_campaign import snapshot,logs
+                from convest.dagger.config import ROOT as DAGGER_ROOT
+                pointer=DAGGER_ROOT/'campaign-current.json'
+                return self.send({'text':logs(pointer) if snapshot(pointer)['available'] else self.server.dagger.logs()})
+            if route.path in ('/api/dagger/preview','/api/dagger/video') and query['item'][0].startswith('campaign-'):
+                from .dagger_campaign import package
+                from convest.dagger.config import ROOT as DAGGER_ROOT
+                from convest.dagger.native_preview import preview,video
+                if query['purpose'][0]!='NATIVE':raise ValueError('当前记录只提供母本预览')
+                path=package(DAGGER_ROOT/'campaign-current.json',query['item'][0])
+                if route.path.endswith('preview'):return self.send(preview(path))
+                return self.stream_video(video(path,query['key'][0]))
             if route.path=='/api/dagger/preview':return self.send(self.server.dagger.preview(query['item'][0],query['purpose'][0]))
             if route.path=='/api/dagger/video':return self.stream_video(self.server.dagger.video(query['item'][0],query['purpose'][0],query['key'][0]))
             if route.path in ('/dagger','/dagger/','/dagger/app.js','/dagger/style.css'):
@@ -112,6 +129,16 @@ class Handler(BaseHTTPRequestHandler):
                     cfg=dagger_defaults();cfg['roi']=body['roi'];cfg=dagger_validate(cfg)
                     return self.send(check(cfg['roi']))
                 if action=='check':return self.send(call(endpoint(body['server']),{'operation':'check'},timeout=20))
+                if action in ('save','start','stop','flush','retry'):
+                    from .dagger_campaign import snapshot,stop_current
+                    from convest.dagger.config import ROOT as DAGGER_ROOT
+                    pointer=DAGGER_ROOT/'campaign-current.json'
+                    attached=snapshot(pointer)
+                    if attached['available']:
+                        if action=='stop':
+                            stop_current(pointer)
+                            return self.send(self.server.dagger_snapshot())
+                        raise ValueError('当前本地任务已挂入；按既定规则自动封包，请先等待当前任务收尾')
                 if action=='save':return self.send(d.save(body))
                 if action in ('start','stop','flush','retry'):return self.send(getattr(d,action)())
                 if action=='browse':

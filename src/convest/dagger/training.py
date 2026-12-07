@@ -16,7 +16,7 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 from .common import digest,write_json
 from .native_workflow import checksums,verify_tree
-from .native_loader import NativeLoader,rgb_array
+from .native_loader import NativeLoader,rgb_array,ImageDecoderPool
 from .export import stored_statistics
 from .batch import aggregate_stats
 
@@ -225,7 +225,7 @@ def build_normal(source,output,fps,*,clean_recording_edges=False):
                 sub={k:v[start:end] for k,v in cols.items()};rows=list(range(start,end))
                 def images(loader=loader,ei=ei,recap=recap,rows=rows):
                     if hasattr(loader,'observations'):
-                        for obs in loader.observations(ei,recap,rows,preprocess=False):yield obs['images'],obs['image_audit']
+                        for obs in loader.observations(ei,recap,rows,preprocess=False,decoder_pool=decoder_pool):yield obs['images'],obs['image_audit']
                     else:
                         for row in rows:
                             obs=loader.observation(ei,recap,row,preprocess=False);yield obs['images'],obs['image_audit']
@@ -236,7 +236,9 @@ def build_normal(source,output,fps,*,clean_recording_edges=False):
             if not parts:raise ValueError('No aligned normal frames for source recording: '+uid)
             if uid in written_uids:raise ValueError('Duplicate source recording across native members')
             columns,provenance,images=assemble(parts)
-            writer.add(columns,images,provenance);written_uids.add(uid)
+            with ImageDecoderPool() as decoder_pool:
+                writer.add(columns,images,provenance)
+            written_uids.add(uid)
     if not writer.offset:raise ValueError('No aligned normal frames')
     result=writer.finish(binding,source=str(source.resolve()),clean_recording_edges=clean_recording_edges,normal_episode_unit='source_recording_v1',image_storage_policy=IMAGE_STORAGE_POLICY,
         **({'empty_native_children':empty_children} if empty_children else {}))

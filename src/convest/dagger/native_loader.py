@@ -29,6 +29,43 @@ def rgb_array(frame, color):
         dst_color_range='JPEG').to_ndarray()
 
 
+class ImageDecoderPool:
+    """Bounded, explicit lifetime for decoding one normal recording's media."""
+    def __init__(self):self.readers={}
+    def __enter__(self):return self
+    def __exit__(self,*args):self.close()
+    def close(self):
+        for reader in self.readers.values():reader.close()
+        self.readers.clear()
+    def take(self,path,pts,color,keyframe_pts):
+        key=(str(path.resolve()),json.dumps(color,sort_keys=True))
+        if key not in self.readers:self.readers[key]=_ImageDecoder(path,color)
+        return self.readers[key].take(pts,keyframe_pts)
+
+
+class _ImageDecoder:
+    def __init__(self,path,color):
+        self.path=path;self.color=color;self.video=None;self.frame=None;self.pixels=None
+    def close(self):
+        if self.video is not None:self.video.close()
+        self.video=None;self.frame=None;self.pixels=None
+    def take(self,pts,keyframe_pts):
+        if self.frame is not None and pts<self.frame.pts:self.close()
+        if self.video is None:
+            self.video=av.open(str(self.path));self.stream=self.video.streams.video[0];self.stream.thread_count=2
+        if self.frame is None or keyframe_pts>self.frame.pts:
+            self.video.seek(keyframe_pts,stream=self.stream,backward=True,any_frame=False)
+            self.decoded=iter(self.video.decode(self.stream));self.frame=None
+        changed=False
+        while self.frame is None or self.frame.pts<pts:
+            try:self.frame=next(self.decoded)
+            except StopIteration:raise ValueError('Sequential native image is missing') from None
+            changed=True
+        if self.frame.pts!=pts:raise ValueError('Sequential native image PTS differs')
+        if changed or self.pixels is None:self.pixels=rgb_array(self.frame,self.color)
+        return self.pixels
+
+
 class NativeLoader:
     def __init__(self, root):
         self.root = require_active_path(root)
@@ -217,7 +254,7 @@ class NativeLoader:
                     break
         raise ValueError('Indexed frame not found after IDR seek')
 
-    def image_sequence(self, episode_index, camera, stamps):
+    def image_sequence(self, episode_index, camera, stamps, *, decoder_pool=None):
         """Decode ordered selections once; use the same frame choice as image()."""
         child=self.index['training_episodes'][episode_index]
         source=next(s for s in self.index['sources'] if s['source_episode_uid']==child['source_episode_uid']
@@ -229,6 +266,15 @@ class NativeLoader:
         if np.any(np.diff(stamps)<0):raise ValueError('Sequential image timestamps must not decrease')
         from .native import nearest
         ids=nearest(times,stamps)
+        if decoder_pool is not None:
+            for i,stamp in zip(ids,stamps):
+                i=int(i);delta=int(times[i])-int(stamp)
+                if 2*abs(delta)>source['sampling_period_ns']:
+                    yield None,{'available':False,'delta_ns':delta};continue
+                k=frames['preceding_keyframe_index'][i]
+                pixels=decoder_pool.take(self.root/source['video_path'],frames['pts'][i],self.protocol['video'][source['feature_key']]['color'],frames['pts'][k])
+                yield pixels,{'available':True,'source_frame_index':i,'capture_timestamp_ns':int(times[i]),'delta_ns':delta}
+            return
         with av.open(str(self.root/source['video_path'])) as video:
             stream=video.streams.video[0];stream.thread_count=2
             decoded=None;frame=None;previous=None;pixels=None
@@ -302,10 +348,11 @@ class NativeLoader:
                 result['images'][camera] = canvas
         return result
 
-    def observations(self, episode_index, columns, rows, **kwargs):
+    def observations(self, episode_index, columns, rows, *, decoder_pool=None, **kwargs):
         """Ordered decode with exactly the indexed observation/causal ROI path."""
         rows=list(rows);stamps=columns['source_timestamp_ns'][rows]
-        streams={camera:iter(self.image_sequence(episode_index,camera,stamps))for camera in self.protocol['cameras']}
+        options={} if decoder_pool is None else {'decoder_pool':decoder_pool}
+        streams={camera:iter(self.image_sequence(episode_index,camera,stamps,**options))for camera in self.protocol['cameras']}
         try:
             for row in rows:
                 sampled={camera:next(stream)for camera,stream in streams.items()}

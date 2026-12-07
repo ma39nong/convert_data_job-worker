@@ -105,7 +105,7 @@ def run(plan_file,settings_file,root,mode,pilot_uids=(),accepted_state=None,nati
         if mode!='pilot' and (not pilot or pilot.get('status')!='PASSED' or pilot.get('recipe')!=recipe()):
             raise ValueError('当前版本未完成小批验收，不能迁移/处理剩余数据')
         journal=root/'status.json';state=json.loads(journal.read_text())if journal.exists()else dict(records={})
-        state.update(status='RUNNING',recipe=recipe(),mode=mode,accepted_excluded=sorted(accepted));write_json(journal,state)
+        state.update(status='RUNNING',error=None,recipe=recipe(),mode=mode,accepted_excluded=sorted(accepted));write_json(journal,state)
         engines={};pending=[];all_proofs=[]
 
         def release_verified(row,proofs):
@@ -144,7 +144,7 @@ def run(plan_file,settings_file,root,mode,pilot_uids=(),accepted_state=None,nati
                     write_json(engine.root/(batch['id']+'-payload-release.json'),dict(status='RELEASED',files=removed))
                     batch['payload_released']=True;engine.save()
         try:
-            for row in sorted(selected,key=lambda r:(r['action']=='convert',r['date'],r['group'],r['episode'])):
+            for row in sorted(selected,key=lambda r:(r['action']=='convert',r['date'],r['group'],int(r['episode'].removeprefix('episode')))):
                 check_stop(root)
                 uid=row['uid'];record=state['records'].setdefault(uid,dict(source=row['source'],target=row['target'],action=row['action']))
                 if record.get('status')=='COMPLETED':continue

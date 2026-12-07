@@ -154,3 +154,16 @@ def test_required_training_streams_never_waives_model_inputs(tmp_path,monkeypatc
         if row['topic_metadata']['name']=='/devices/fr3_left/action/command':row['message_count']=0
     p.write_text(yaml.safe_dump(doc))
     with pytest.raises(ValueError,match='必需数据流'):policy.required_training_streams(raw)
+
+
+def test_historical_camera_info_and_known_teleop_logs_are_not_model_inputs():
+    raw=report();raw['results'].append(dict(check_id='MD-001',status='fail',counts_toward_verdict=True,
+        evidence=dict(empty_topics=['/devices/cam0/cameras/color/color/camera_info'],
+            undeclared_topics=['/dagger/frame','/teleop/arm_commands','/teleop/validated_arm_commands'])))
+    with pytest.raises(ValueError):policy.recorder_admission(raw,metadata(),self_contained=True)
+    policy.recorder_admission(raw,metadata(),self_contained=True,profile=policy.RGB_JOINT_PROFILE)
+    raw['results'][-1]['evidence']['undeclared_topics'].append('/unknown/sensor')
+    with pytest.raises(ValueError):policy.recorder_admission(raw,metadata(),self_contained=True,profile=policy.RGB_JOINT_PROFILE)
+    raw['results'][-1]['evidence']['undeclared_topics']=[]
+    raw['results'][-1]['evidence']['empty_topics']=['/devices/cam0/cameras/color/color/image_h264']
+    with pytest.raises(ValueError):policy.recorder_admission(raw,metadata(),self_contained=True,profile=policy.RGB_JOINT_PROFILE)

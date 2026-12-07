@@ -20,7 +20,11 @@ def optional_empty_topic(topic):
     return (topic in ('/recording/dispatch','/devices/rig/state/dispatch_joints')
             or topic.startswith('/recording/tactile/')
             or '/tactile/' in topic and topic.startswith('/devices/sharpa_')
-            or topic.startswith('/devices/cam') and '/cameras/depth/depth/' in topic)
+            or topic.startswith('/devices/cam') and ('/cameras/depth/depth/' in topic
+                or topic.endswith('/cameras/color/color/camera_info')))
+
+
+HISTORICAL_DEBUG_TOPICS=frozenset(('/dagger/frame','/teleop/arm_commands','/teleop/validated_arm_commands'))
 
 
 def folder_group(source):
@@ -106,7 +110,8 @@ def recorder_admission(report, info, *, self_contained, profile=STRICT_PROFILE):
                     for topic,problem in problems.items())
             elif code=='MD-001':
                 topics=evidence.get('empty_topics',[])
-                allowed=bool(topics) and not evidence.get('undeclared_topics') and all(optional_empty_topic(t)for t in topics)
+                extras=evidence.get('undeclared_topics',[])
+                allowed=bool(topics or extras) and all(t in HISTORICAL_DEBUG_TOPICS for t in extras) and all(optional_empty_topic(t)for t in topics)
         if not allowed:
             raise ValueError('DAgger 录制端实质检查未通过：'+code)
         ignored.append(code)

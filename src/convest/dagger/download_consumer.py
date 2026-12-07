@@ -12,7 +12,7 @@ import shutil
 import signal
 import time
 
-from . import config, history_migration, native_workflow
+from . import campaign, config, history_migration, native_workflow
 from .bc_queue import tick as bc_tick, release_for_batch
 from .common import digest, write_json, recipe
 from .cleanup_policy import load as load_policy, same_processing
@@ -192,7 +192,9 @@ def run(plan_file, settings, root, download_root, relay_file, release_below_gib=
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         selected = set(read(download_root/'selection.json')['uids'])
         plan = read(plan_file)
-        rows = [r for r in plan['records'] if r['uid'] in selected and not r['reuse_accepted']]
+        accepted = {r['uid'] for r in plan['records'] if r['reuse_accepted']}
+        rows = [r for r in campaign.prepare(plan['records'], accepted)
+                if r['uid'] in selected and r['uid'] not in accepted]
         if len(rows) != len(selected) or any(r['group'] not in ('A', 'B') for r in rows):
             raise ValueError('Local download selection differs from admitted A/B plan')
         cfg = config.validate(read(settings))
@@ -204,7 +206,8 @@ def run(plan_file, settings, root, download_root, relay_file, release_below_gib=
         verify_delivery = verifier(verify_backup, delivery, relay)
         state = read(root/'status.json', dict(records={}))
         state.update(status='RUNNING', mode='local-download', error=None, recipe=recipe(),
-                     download_root=str(download_root), upload_202=False, release_below_gib=release_below_gib)
+                     download_root=str(download_root), upload_202=False, release_below_gib=release_below_gib,
+                     batch_size=cfg['batch_size'], bc_batch_size=cfg['bc_batch_size'])
         write_json(root/'status.json', state)
         engines = {}; prepared = set()
         try:

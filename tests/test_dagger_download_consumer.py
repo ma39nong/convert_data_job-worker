@@ -41,14 +41,14 @@ def test_download_path_cannot_escape_registered_root(tmp_path):
 
 def test_existing_mother_needs_no_download_or_conversion(tmp_path, monkeypatch):
     root, source, row, downloads = local_source(tmp_path)
-    row.update(reuse_accepted=False, action='convert', target='/remote/formal/20261201/A/episode1')
+    row.update(reuse_accepted=False, target='/remote/formal/20261201/A/episode1')
     write_json(root/'selection.json', {'uids': ['uid1']})
     # Even when the new downloader has not reached it, reuse the old queue's mother.
     write_json(root/'status.json', {'status': 'DOWNLOADING', 'records': {}})
     campaign = tmp_path/'campaign'; campaign.mkdir()
     write_json(campaign/'status.json', {'records': {'old-done': {'status': 'COMPLETED'}}})
     plan = tmp_path/'plan.json'; write_json(plan, {'records': [row]})
-    settings = tmp_path/'settings.json'; write_json(settings, {'roi': {}})
+    settings = tmp_path/'settings.json'; write_json(settings, {'roi': {}, 'batch_size': 20, 'bc_batch_size': 50})
     item = dict(uid='uid1', state='converted', outputs={'NATIVE': str(tmp_path/'mother')},
                 source=str(source), episode='episode1')
     engine = SimpleNamespace(state={'items': {'item': item}})
@@ -72,6 +72,8 @@ def test_existing_mother_needs_no_download_or_conversion(tmp_path, monkeypatch):
     state = json.loads((campaign/'status.json').read_text())
     assert state['status'] == 'TRAINING28_COMPLETED_202_DEFERRED'
     assert state['upload_202'] is False
+    assert state['batch_size'] == 20 and state['bc_batch_size'] == 50
+    assert state['records']['uid1']['action'] == 'convert'
     assert state['records']['old-done']['status'] == 'COMPLETED'
     assert forces == [False, True]
 

@@ -55,6 +55,10 @@ class Handler(BaseHTTPRequestHandler):
             if route.path=='/api/logs':return self.send({'text':self.server.manager.logs(query.get('task',[''])[0])})
             if route.path=='/api/dagger/bootstrap':return self.send({'token':self.server.token,'snapshot':self.server.dagger.snapshot()})
             if route.path=='/api/dagger/status':return self.send(self.server.dagger.snapshot())
+            if route.path=='/api/dagger/campaign':
+                from .dagger_campaign import snapshot
+                from convest.dagger.config import ROOT as DAGGER_ROOT
+                return self.send(snapshot(DAGGER_ROOT/'campaign-current.json'))
             if route.path=='/api/dagger/logs':return self.send({'text':self.server.dagger.logs()})
             if route.path=='/api/dagger/preview':return self.send(self.server.dagger.preview(query['item'][0],query['purpose'][0]))
             if route.path=='/api/dagger/video':return self.stream_video(self.server.dagger.video(query['item'][0],query['purpose'][0],query['key'][0]))

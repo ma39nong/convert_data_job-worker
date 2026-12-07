@@ -163,7 +163,7 @@ def build(source,output,cfg,*,purposes,guard,progress,roi=None):
     temporary=output.with_name('.'+output.name+'-'+uuid.uuid4().hex+'.partial')
     audit=temporary/'audit';audit.mkdir(parents=True)
     guard();recorder_inputs(source,audit);progress('recorder_check')
-    code=run([TOOLS/'recorder-conformance/scripts/run_checks.py','check','--target',audit/'recorder-target.json',
+    code=run(['-m','convest.recorder_audit','--cache-profile','dagger','check','--target',audit/'recorder-target.json',
               '--runs',audit/'recorder-runs.json','--out',audit/'recorder'],audit/'recorder.log')
     if code not in (0,1):raise ValueError('录制端核验未完成，原包保留；报告：'+str(audit/'recorder'))
     write_json(audit/'recorder/dagger-admission.json',admission_file(audit/'recorder/report.json',source,

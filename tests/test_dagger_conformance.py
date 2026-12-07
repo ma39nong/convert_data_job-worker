@@ -53,7 +53,7 @@ def test_runner_binds_actual_result_and_does_not_invent_target(tmp_path,monkeypa
     src=episode(tmp_path/'raw');target=tmp_path/'target.yaml';target.write_text('target: {}\n')
     runs=tmp_path/'runs.yaml';runs.write_text(yaml.safe_dump({'runs':[{'episode_dir':str(src),'scenario':'S1','run_id':'actual'}]}))
     def run(cmd,check):
-        assert cmd[0] and 'run_checks.py' in cmd[2]
+        assert cmd[0] and 'convest.recorder_audit' in cmd and 'dagger' in cmd
         assert target.read_text()=='target: {}\n'
         write_json(tmp_path/'out/report.json',dict(verdict=dict(result='incomplete',reasons=['missing target']),
             partial_run=False,runs=[dict(episode_dir=str(src))],results=[dict(counts_toward_verdict=True,status='indeterminate')]))

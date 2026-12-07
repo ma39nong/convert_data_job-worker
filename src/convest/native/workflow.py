@@ -202,7 +202,7 @@ def build(source,output,task,guard=lambda:None,progress=lambda phase:None):
     temporary=output.with_name('.'+output.name+'-'+uuid.uuid4().hex+'.partial')
     audit=temporary/'audit';audit.mkdir(parents=True)
     guard();recorder_inputs(source,audit);progress('recorder_check')
-    code=run([TOOLS/'recorder-conformance/scripts/run_checks.py','check','--target',audit/'recorder-target.json',
+    code=run(['-m','convest.recorder_audit','--cache-profile','ordinary','check','--target',audit/'recorder-target.json',
               '--runs',audit/'recorder-runs.json','--out',audit/'recorder'],audit/'recorder.log')
     if code:raise ValueError('录制端核验未通过，原包保留；报告：'+str(audit/'recorder'))
     progress('native_export')

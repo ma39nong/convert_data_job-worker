@@ -24,7 +24,7 @@ def scope(media_runtime=True):
     from bag_worker import idle, idle_detection, timestamps, idle_audit
     root = Path(__file__).parent
     paths = [*root.rglob('*.py'), *(Path(m.__file__) for m in (idle,idle_detection,timestamps,idle_audit)),
-             root.parent/'mcap_input.py',root.parent/'jobs.py', Path(cache.__file__),
+             root.parent/'recorder_audit.py',root.parent/'mcap_input.py',root.parent/'jobs.py', Path(cache.__file__),
              *(root.parent/'gui'/name for name in ('native_worker.py','native_delivery.py','mcap_assets.py','raw_archive.py','config.py','transport.py','oss_transfer.py')),
              root.parent/'capture/transfer.py', root.parent/'training/adatempo/lerobot_video.py',
              root.parent/'training/adatempo/lerobot_io.py',

@@ -97,7 +97,7 @@ def run_recorder(target, runs, root, out):
     out.mkdir(parents=True)
     effective_runs=out/'effective-runs.json'
     write_json(effective_runs,dict(runs=effective))
-    command = [sys.executable, '-B', str(TOOLS/'recorder-conformance/scripts/run_checks.py'),
+    command = [sys.executable, '-B', '-m', 'convest.recorder_audit', '--cache-profile', 'dagger',
                'check', '--target', str(target), '--runs', str(effective_runs), '--out', str(out)]
     result = subprocess.run(command, check=False)
     if result.returncode not in (0, 1, 2):

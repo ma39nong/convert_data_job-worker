@@ -123,7 +123,7 @@ def test_failed_recorder_never_exports_or_marks_success(tmp_path,monkeypatch):
     raw=native_recording(tmp_path/'episode1');calls=[]
     monkeypatch.setattr(workflow,'run',lambda command,log:calls.append(command) or 1)
     with pytest.raises(ValueError,match='录制端核验'):workflow.build(raw,tmp_path/'out',{'robot':'sharpa'})
-    assert len(calls)==1 and 'run_checks.py' in str(calls[0][0])
+    assert len(calls)==1 and 'convest.recorder_audit' in calls[0] and 'ordinary' in calls[0]
     assert not (tmp_path/'out').exists() and not list(tmp_path.glob('**/_SUCCESS'))
 
 

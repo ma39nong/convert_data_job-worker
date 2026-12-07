@@ -108,6 +108,7 @@ def _scope():
  from .common import recipe
  from bag_worker import idle_detection,time_mapping,idle_audit
  paths=[*Path(__file__).parent.rglob('*.py'),*[Path(m.__file__) for m in (idle_detection,time_mapping,idle_audit)]]
+ paths.append(Path(__file__).parent.parent/'recorder_audit.py')
  stamp=[(str(p),_stamp(p.stat()))for p in sorted(paths)]
  versions=[str(getattr(sys.modules.get('av'),'__version__','')).split('.')[0]]
  signature=_key([stamp,versions])

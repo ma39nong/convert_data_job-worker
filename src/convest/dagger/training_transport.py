@@ -5,6 +5,7 @@ from pathlib import Path
 
 from convest.gui import oss_transfer
 from .verification_cache import _forced
+from convest.gui.transport import endpoint
 
 
 def load_delivery(settings):
@@ -24,11 +25,21 @@ def load_delivery(settings):
     return {k: policy[k] for k in ('mode', 'transit_root', 'final_root')}
 
 
-def configure(engine, delivery):
+def load_relay(settings, delivery):
+    if settings is None:
+        return None
+    saved = json.loads(Path(settings).read_text())
+    if saved.get('final_root') != delivery['final_root']:
+        raise ValueError('OSS relay must publish to the same final root')
+    return endpoint(saved['server'])
+
+
+def configure(engine, delivery, relay=None):
     """Route full/BC/RECAP to OSS; keep 202 archives on their original path."""
     direct = engine.transfer
     policy = deepcopy(delivery)
     training_server = deepcopy(engine.cfg['training_server'])
+    relay = endpoint(relay) if relay is not None else None
 
     def transfer(server, source, destination, files, identity, progress=None,
                  guard=lambda: None):
@@ -52,6 +63,27 @@ def configure(engine, delivery):
                 # Hash failures, partial uploads and publication errors still fail.
                 if phase != 'oss_prepare' or not unavailable:
                     raise
+                if relay is not None and relay != training_server:
+                    emit(phase='oss_relay', server=relay['host'], port=relay['port'])
+                    phase = None
+                    try:
+                        receipt = oss_transfer.transfer(
+                            relay, source, destination, files, identity,
+                            progress=report, guard=guard, delivery=policy, reuse_verified=not _forced(), dagger_layout=True)
+                    except OSError as relay_error:
+                        relay_message = str(relay_error)
+                        relay_unavailable = ('OSS 中转挂载未就绪' in relay_message or
+                                             ('Transport endpoint is not connected' in relay_message and
+                                              policy['transit_root'] in relay_message))
+                        if phase != 'oss_prepare' or not relay_unavailable:
+                            raise
+                        message += '; relay: ' + relay_message
+                    else:
+                        engine.state.setdefault('transfer_relays', []).append(dict(
+                            destination=str(destination), actual='oss', relay=relay,
+                            original_server=training_server, reason=message))
+                        engine.save()
+                        return receipt
                 engine.state.setdefault('transfer_fallbacks', []).append(dict(
                     destination=str(destination), requested='oss', actual='direct', reason=message))
                 engine.save()

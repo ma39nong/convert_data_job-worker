@@ -82,3 +82,55 @@ def test_inflight_or_integrity_errors_never_fall_back(tmp_path, monkeypatch, pha
     module.configure(engine, policy)
     with pytest.raises(OSError):
         engine.transfer(target, tmp_path, '/mnt/final', [], 'id')
+
+
+@pytest.mark.parametrize('relay_failure', [None, 'mount', 'hash'])
+def test_healthy_relay_publishes_same_identity_and_only_mount_errors_fall_back(tmp_path, monkeypatch, relay_failure):
+    policy = module.load_delivery(tmp_path/'absent.json')
+    primary = {'host': '28', 'port': 28, 'user': 'user'}
+    relay = {'host': '26', 'port': 26, 'user': 'user'}
+    calls, direct, guards = [], [], []
+    engine = SimpleNamespace(cfg={'training_server': primary}, state={}, save=lambda: None,
+                             progress=lambda **kw: None,
+                             transfer=lambda *a, **kw: direct.append(a) or 'direct')
+    receipt = {'status': 'completed', 'transit_cleaned': True}
+    def oss(server, source, destination, files, identity, **kw):
+        calls.append((server, destination, files, identity))
+        kw['progress'](phase='oss_prepare')
+        if server == primary or relay_failure == 'mount':
+            raise OSError('OSS 中转挂载未就绪')
+        kw['guard']()
+        if relay_failure == 'hash':
+            kw['progress'](phase='oss_verify')
+            raise OSError('sha256 differs')
+        return receipt
+    monkeypatch.setattr(module.oss_transfer, 'transfer', oss)
+    module.configure(engine, policy, relay)
+    files = [{'path': 'x', 'size': 1, 'sha256': 'a'*64}]
+    if relay_failure == 'hash':
+        with pytest.raises(OSError, match='sha256 differs'):
+            engine.transfer(primary, tmp_path, '/mnt/final', files, 'unchanged')
+        assert not direct and not engine.state
+    else:
+        result = engine.transfer(primary, tmp_path, '/mnt/final', files, 'unchanged',
+                                 guard=lambda: guards.append(True))
+        assert result == ('direct' if relay_failure == 'mount' else receipt)
+        if relay_failure is None:
+            assert not direct and guards == [True]
+            assert engine.state['transfer_relays'][0]['relay'] == relay
+        else:
+            assert len(direct) == 1 and 'relay:' in engine.state['transfer_fallbacks'][0]['reason']
+    assert calls == [(primary, '/mnt/final', files, 'unchanged'),
+                     (relay, '/mnt/final', files, 'unchanged')]
+
+
+def test_relay_config_requires_same_final_root(tmp_path):
+    policy = module.load_delivery(tmp_path/'absent.json')
+    assert module.load_relay(None, policy) is None
+    path = tmp_path/'relay.json'
+    server = {'host': '26', 'port': 26, 'user': 'user'}
+    path.write_text(json.dumps({'server': server, 'final_root': policy['final_root']}))
+    assert module.load_relay(path, policy) == server
+    path.write_text(json.dumps({'server': server, 'final_root': '/wrong'}))
+    with pytest.raises(ValueError, match='same final root'):
+        module.load_relay(path, policy)

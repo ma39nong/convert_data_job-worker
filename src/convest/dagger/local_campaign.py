@@ -85,7 +85,7 @@ def strip_payload(root):
     return removed
 
 
-def run(plan_file,settings_file,root,mode,pilot_uids=(),accepted_state=None,native_cache=None):
+def run(plan_file,settings_file,root,mode,pilot_uids=(),accepted_state=None,native_cache=None,oss_relay_config=None):
     root=Path(root).resolve();root.mkdir(parents=True,exist_ok=True)
     with (root/'campaign.lock').open('a') as lock:
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
@@ -94,9 +94,13 @@ def run(plan_file,settings_file,root,mode,pilot_uids=(),accepted_state=None,nati
         if len(accepted)!=18:raise ValueError('本历史任务必须明确排除18条已验收UID')
         cfg=config.validate(json.loads(Path(settings_file).read_text()))
         from convest.gui.config import ROOT as GUI_ROOT
-        from .training_transport import load_delivery,configure as configure_transport
+        from .training_transport import load_delivery,load_relay,configure as configure_transport
         delivery=load_delivery(GUI_ROOT/'settings.json')
-        write_json(root/'reports/training-delivery.json',delivery)
+        relay_config=oss_relay_config
+        if relay_config is None and (root/'oss-relay.json').is_file():
+            relay_config=root/'oss-relay.json'
+        relay=load_relay(relay_config,delivery)
+        write_json(root/'reports/training-delivery.json',{**delivery,'relay':relay})
         cfg.update(upload_raw=False,upload_202=False,upload_28=True,group_policies=None,
             batch_size=5,stable_seconds=0,admission_profile='historical_rgb_joint_v1')
         cfg['roi']['device']='cuda'
@@ -203,7 +207,7 @@ def run(plan_file,settings_file,root,mode,pilot_uids=(),accepted_state=None,nati
                         write_json(runroot/'spec.json',effective)
                         write_json(runroot/'cleanup-policy.json',dict(schema='dagger.cleanup.v1',spec_sha256=digest(runroot/'spec.json'),delete_downloaded_inputs=False,resume_current_queue=True,defer_cleanup=True))
                     engines[day]=Engine(runroot,effective)
-                    configure_transport(engines[day],delivery)
+                    configure_transport(engines[day],delivery,relay)
                 engine=engines[day]
                 cache=Path(native_cache)/uid if native_cache else None
                 if cache and cache.is_dir():
@@ -273,7 +277,8 @@ def main():
     parser.add_argument('--pilot-uid',action='append',default=[])
     parser.add_argument('--accepted-state',type=Path)
     parser.add_argument('--native-cache',type=Path)
-    args=parser.parse_args();run(args.plan,args.settings,args.root,args.mode,args.pilot_uid,args.accepted_state,args.native_cache)
+    parser.add_argument('--oss-relay-config',type=Path)
+    args=parser.parse_args();run(args.plan,args.settings,args.root,args.mode,args.pilot_uid,args.accepted_state,args.native_cache,args.oss_relay_config)
 
 
 if __name__=='__main__':main()

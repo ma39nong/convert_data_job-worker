@@ -76,7 +76,10 @@ def run(q, progress=lambda **kw: None):
     # suffix, including the separate A|B|D/.workflow-pairs/report layout.
     parts = relative.parts
     group_index = len(parts) - (3 if len(parts) >= 2 and parts[-2] == '.workflow-pairs' else 2)
-    if (group_index < 3 or parts[1] not in ('normal', 'speedup')
+    dagger=(q.get('dagger_layout') is True and len(parts)==7 and parts[1:3]==('normal','dagger')
+            and parts[3] in ('full','BC','RECAP') and len(parts[4])==8 and parts[4].isdigit()
+            and parts[5] in (('F01_early','F02_retry','F03_roll') if parts[3]=='BC' else ('A','B','D')))
+    if not dagger and (group_index < 3 or parts[1] not in ('normal', 'speedup')
             or parts[group_index] not in ('A', 'B', 'D')):
         raise ValueError('训练目标必须在 datasets 的 项目/版本/场景（可多层）/A、B或D/批次 下')
     if final_root.is_relative_to(transit_root) or transit_root.is_relative_to(final_root):
@@ -86,10 +89,36 @@ def run(q, progress=lambda **kw: None):
     require_final_mount(final_root)
     # Validate manifest/token and final conflict via the existing publication protocol.
     final_q = {k: q[k] for k in ('destination', 'token', 'files')}
+    if q.get('reuse_verified'):final_q['reuse_verified']=True
     prepared = publish({**final_q, 'operation': 'prepare'})
     journal = safe(destination.parent / '.workflow-transfer')
+    verified_objects={}
+    def identity(path):
+        st=path.stat();return [st.st_dev,st.st_ino,st.st_size,st.st_mtime_ns,st.st_ctime_ns]
+    def stable_identity(path):
+        value=identity(path)
+        for _ in range(3):
+            age=time.time_ns()-value[-1]
+            if age<0 or age>=20_000_000:break
+            time.sleep((20_000_000-age)/1e9);value=identity(path)
+        return value
+    def object_sha(path):
+        if not q.get('reuse_verified'):return sha(path)
+        before=stable_identity(path);key=str(path)
+        if key in verified_objects and verified_objects[key][0]==before:return verified_objects[key][1]
+        result=sha(path)
+        if identity(path)!=before:raise ValueError('中转读取期间内容发生变化')
+        verified_objects[key]=(before,result);return result
+    def check_owned(root,files,*,partial=False,hashes=True):
+        if not q.get('reuse_verified'):return check(root,files,partial=partial,hashes=hashes)
+        found=check(root,files,partial=partial,hashes=False)
+        expected={r['path']:r for r in files}
+        if hashes:
+            for name,path in found.items():
+                if path.stat().st_size!=expected[name]['size'] or object_sha(path)!=expected[name]['sha256']:raise ValueError('中转 SHA256 不一致，保留数据：'+name)
+        return found
     intent_path = safe(journal / (q['token'] + '.oss.json'))
-    expected = {'protocol': 'gui-oss-transit-v1', **final_q, 'transit': str(transit)}
+    expected = {'protocol': 'gui-oss-transit-v1', **{k:final_q[k] for k in ('destination','token','files')}, 'transit': str(transit)}
     owner_key = hashlib.sha256(str(destination).encode()).hexdigest()
     owner_path = safe(journal / (owner_key + '.oss-owner.json'))
     with safe(journal / (owner_key + '.oss.lock')).open('a') as lock:
@@ -114,22 +143,29 @@ def run(q, progress=lambda **kw: None):
                 raise ValueError('最终目录丢失但中转已进入清理，保留数据并报错')
             if q['operation'] == 'prepare':
                 transit.mkdir(parents=True, exist_ok=True)
-                check(transit, q['files'], partial=True, hashes=False)
+                check_owned(transit, q['files'], partial=True, hashes=False)
                 pending = [r['path'] for r in q['files']
                            if not (transit / r['path']).is_file()
                            or (transit / r['path']).stat().st_size != r['size']
-                           or sha(transit / r['path']) != r['sha256']]
+                           or object_sha(transit / r['path']) != r['sha256']]
                 return {'status': 'staging', 'staging': str(transit), 'pending': pending}
             # Closing the upload stream and reopening every mounted object precedes CPFS copy.
             progress(phase='oss_check')
-            check(transit, q['files'])
+            check_owned(transit, q['files'],hashes=not q.get('reuse_verified'))
             total = sum(r['size'] for r in q['files']); done = 0
             progress(phase='oss_copy', bytes_done=0, bytes_total=total)
             stage = safe(prepared['staging'])
             for r in q['files']:
                 source = safe(transit / r['path']); target = safe(stage / r['path'])
                 target.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copyfile(source, target)
+                if q.get('reuse_verified'):
+                    before=stable_identity(source);checksum=hashlib.sha256()
+                    with source.open('rb') as inp,target.open('wb') as out:
+                        for block in iter(lambda:inp.read(8*1024*1024),b''):
+                            checksum.update(block);out.write(block)
+                    if identity(source)!=before or checksum.hexdigest()!=r['sha256']:raise ValueError('中转复制 SHA256 不一致，保留数据')
+                    verified_objects[str(source)]=(before,checksum.hexdigest())
+                else:shutil.copyfile(source, target)
                 done += r['size']
                 progress(phase='oss_copy', bytes_done=done, bytes_total=total)
             # CPFS publication rechecks exact manifest, SHA, fsyncs and renames.
@@ -141,10 +177,10 @@ def run(q, progress=lambda **kw: None):
             return {**result, 'transit': str(transit), 'transit_cleaned': True}
         # Full check before first delete; subset/hash check allows interrupted cleanup.
         progress(phase='oss_cleanup')
-        check(transit, q['files'], partial=intent['state'] == 'cleaning')
+        check_owned(transit, q['files'], partial=intent['state'] == 'cleaning')
         intent.update(state='cleaning', final_receipt=result['receipt'])
         atomic(intent_path, intent)
-        for p in check(transit, q['files'], partial=True).values():
+        for p in check_owned(transit, q['files'], partial=True).values():
             p.unlink()
         if transit.exists():
             for p in sorted(transit.rglob('*'), key=lambda x: len(x.parts), reverse=True):

@@ -4,7 +4,8 @@ import os
 import shutil
 import time
 
-from convest.capture.transfer import ensure_real_path, manifest, verify_tree
+from convest.capture.transfer import ensure_real_path
+from .verification_cache import manifest,verify_files as verify_tree
 from convest.config import digest as object_digest
 from convest.gui.retention import check_tree
 from convest.ingest.inputs import snapshot, require_same

@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 
 from convest.gui import oss_transfer
+from .verification_cache import _forced
 
 
 def load_delivery(settings):
@@ -41,7 +42,7 @@ def configure(engine, delivery):
             try:
                 return oss_transfer.transfer(
                     server, source, destination, files, identity,
-                    progress=report, guard=guard, delivery=policy)
+                    progress=report, guard=guard, delivery=policy, reuse_verified=not _forced(), dagger_layout=True)
             except OSError as error:
                 message = str(error)
                 unavailable = ('OSS 中转挂载未就绪' in message or

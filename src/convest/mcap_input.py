@@ -68,8 +68,9 @@ def lifecycle(path):
             'validation_report':{'source_effective_start_time_ns':start,'source_effective_end_time_ns':end}}
 
 
-def assets(path):
+def assets(path, *, hash_reader=None, manifest_reader=None):
     """Resolve only explicitly referenced, read-only shared resources; no symlinks."""
+    hash_reader=hash_reader or sha
     p=Path(path).absolute();f=p/'episode.json'
     if not f.exists():return []
     result=[]
@@ -83,7 +84,7 @@ def assets(path):
             raise ValueError('MCAP asset is outside shared/model roots')
         from convest.capture.transfer import ensure_real_path,manifest
         ensure_real_path(p/rel)
-        rows=manifest(target) if target.is_dir() else [{'path':target.name,'size':target.stat().st_size,'sha256':sha(target)}]
+        rows=(manifest_reader or manifest)(target) if target.is_dir() else [{'path':target.name,'size':target.stat().st_size,'sha256':hash_reader(target)}]
         if target.is_file() and ref.get('sha256') and rows[0]['sha256']!=ref['sha256']:
             raise ValueError('MCAP shared asset SHA256 mismatch: '+key)
         result.append({'key':key,'relative':rel.as_posix(),'source':str(target),
@@ -132,7 +133,8 @@ def summary_crc(path):
         if zlib.crc32(footer[:25],crc)!=expected:raise ValueError('MCAP Summary CRC mismatch')
 
 
-def integrity(path, progress=None, *, lifecycle_reader=None):
+def integrity(path, progress=None, *, lifecycle_reader=None, hash_reader=None, asset_reader=None):
+    hash_reader=hash_reader or sha
     from mcap.reader import make_reader
     from mcap.stream_reader import StreamReader
     from mcap.records import Chunk
@@ -165,11 +167,11 @@ def integrity(path, progress=None, *, lifecycle_reader=None):
                     sec,ns=struct.unpack_from('<iI' if msg.data[1] else '>iI',msg.data,4)
                     if ns>=10**9 or sec*10**9+ns!=msg.publish_time:raise ValueError('MCAP capture/publish time mismatch')
                 counts[ch.topic]+=1
-        volumes.append({'name':p.relative_to(Path(path)).as_posix(),'bytes':p.stat().st_size,'sha256':sha(p)})
+        volumes.append({'name':p.relative_to(Path(path)).as_posix(),'bytes':p.stat().st_size,'sha256':hash_reader(p)})
     expected={x['topic_metadata']['name']:x['message_count'] for x in meta['topics_with_message_count']}
     if sum(counts.values())!=meta['message_count'] or any(counts.get(k,0)!=v for k,v in expected.items()) or set(counts)-set(expected):
         raise ValueError('MCAP message counts differ from metadata')
-    external=assets(path)
+    external=(asset_reader or assets)(path)
     manifest_file=Path(path)/'manifest.json'
     if manifest_file.exists():
         entries=json.loads(manifest_file.read_text()).get('files')
@@ -181,10 +183,10 @@ def integrity(path, progress=None, *, lifecycle_reader=None):
         for row in entries:
             rel=Path(row['path']);q=Path(path)/rel
             if rel.is_absolute() or '..' in rel.parts or q.is_symlink():raise ValueError('Unsafe MCAP manifest path')
-            if (known.get(row['path']) or sha(q))!=row['sha256'] or q.stat().st_size!=row.get('size',row.get('bytes')):raise ValueError('MCAP manifest file mismatch')
+            if (known.get(row['path']) or hash_reader(q))!=row['sha256'] or q.stat().st_size!=row.get('size',row.get('bytes')):raise ValueError('MCAP manifest file mismatch')
     from convest.sources.gello_rosbag2 import snapshot
     return {'source':str(Path(path).resolve()),'snapshot':snapshot(path),'volumes':volumes,'messages':sum(counts.values()),
-            'metadata_sha256':sha(Path(path)/'metadata.yaml'),
+            'metadata_sha256':hash_reader(Path(path)/'metadata.yaml'),
             'collection_state_sha256':sha(Path(path)/'collection_state.json') if (Path(path)/'collection_state.json').exists() else None,
             'external_assets':external,'input_format':'mcap'}
 

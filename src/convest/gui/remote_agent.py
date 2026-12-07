@@ -79,17 +79,35 @@ def run(q):
         if not re.fullmatch('[a-f0-9]{64}', r['sha256']) or type(r['size']) is not int or r['size'] < 0:
             raise ValueError('Invalid transfer manifest')
         names.add(r['path'])
+    def inspect_tree(root):
+        found={};snapshot=[]
+        for p in sorted(root.rglob('*')):
+            safe(p);st=p.stat();name=p.relative_to(root).as_posix()
+            if p.is_file():
+                found[name]=st.st_size
+                snapshot.append([name,st.st_dev,st.st_ino,st.st_size,st.st_mtime_ns,st.st_ctime_ns])
+            elif not p.is_dir():raise ValueError('Unexpected remote special file')
+        if found!={r['path']:r['size'] for r in files}:raise ValueError('远端文件清单冲突，保留已有数据')
+        return snapshot
     def verify(root):
-        found = {}
-        for p in root.rglob('*'):
-            safe(p)
-            if p.is_file(): found[p.relative_to(root).as_posix()] = p.stat().st_size
-            elif not p.is_dir(): raise ValueError('Unexpected remote special file')
-        if found != {r['path']: r['size'] for r in files}:
-            raise ValueError('远端文件清单冲突，保留已有数据')
+        before=inspect_tree(root);stable=True
+        if q.get('reuse_verified'):
+            for _ in range(3):
+                age=time.time_ns()-max((r[5] for r in before),default=0)
+                if age<0:stable=False;break
+                if age>=20_000_000:break
+                time.sleep((20_000_000-age)/1e9);before=inspect_tree(root)
+            else:stable=False
+        cache=safe(journal/(token+'.verified.json'))
+        expected=dict(policy='dagger-remote-content-v1',token=token,files=files,snapshot=before)
+        if q.get('reuse_verified') and stable and cache.exists():
+            try:previous=json.loads(cache.read_text())
+            except (ValueError,OSError):previous=None
+            if previous==expected and inspect_tree(root)==before:return
         for r in files:
-            if sha(root / r['path']) != r['sha256']:
-                raise ValueError('远端 SHA256 不一致：' + r['path'])
+            if sha(root/r['path'])!=r['sha256']:raise ValueError('远端 SHA256 不一致：'+r['path'])
+        if inspect_tree(root)!=before:raise ValueError('远端校验期间文件发生变化')
+        if q.get('reuse_verified') and stable:atomic(cache,expected)
     journal = safe(destination.parent / '.workflow-transfer')
     journal.mkdir(parents=True, exist_ok=True)
     receipt = safe(journal / (token + '.json'))

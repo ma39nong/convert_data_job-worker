@@ -15,6 +15,7 @@ from .input_policy import admission_file, verify_admission, folder_group, requir
 
 import yaml
 
+from .verification_cache import verified
 from .common import digest,write_json
 from .conformance import TOOLS,recording_context
 from .native import export
@@ -75,6 +76,7 @@ def verify_tree(root):
     if len(listed)!=len(set(listed)) or set(listed)!=actual:raise ValueError('原生成品文件清单不完整')
 
 
+@verified('dagger-native-v1')
 def verify(root):
     root=Path(root);verify_tree(root)
     if (root/'native_collection.json').is_file():

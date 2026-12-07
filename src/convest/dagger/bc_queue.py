@@ -5,7 +5,7 @@ import uuid
 import time
 import numpy as np
 from convest.config import digest as identity
-from convest.capture.transfer import manifest
+from .verification_cache import manifest
 from .common import write_json,digest
 from .training import DatasetWriter,verify
 from .purposes_v2 import rows,videos,PROFILE
@@ -128,7 +128,7 @@ def tick(engine,force=False):
 def release_for_batch(engine,keys):
     """Called only after the mother's own 202/normal/RECAP receipts reverify."""
     from .retention import release_trees
-    from convest.capture.transfer import verify_tree
+    from .verification_cache import verify_files as verify_tree
     q=engine.state.get('bc_queue',{});related=[]
     for b in q.get('batches',[]):
         if not set(b['clips']).intersection(keys):continue

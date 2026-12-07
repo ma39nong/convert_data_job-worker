@@ -49,9 +49,10 @@ def call(target, request, timeout=120, *, transit=False, progress=None):
     return response
 
 
-def transfer(target, source, destination, files, identity, progress=lambda **kw: None, guard=lambda: None):
+def transfer(target, source, destination, files, identity, progress=lambda **kw: None, guard=lambda: None, *, reuse_verified=False):
     token = digest({'destination': str(destination), 'identity': identity, 'files': files})
     request = {'destination': str(destination), 'token': token, 'files': files}
+    if reuse_verified:request['reuse_verified']=True
     guard(); progress(phase='remote_prepare')
     response = call(target, {**request, 'operation': 'prepare'}, timeout=1800)
     total = sum(r['size'] for r in files)
@@ -82,10 +83,10 @@ def transfer(target, source, destination, files, identity, progress=lambda **kw:
     return {**result, 'token': token}
 
 
-def verify_backup(target, destination, files, identity):
+def verify_backup(target, destination, files, identity, *, reuse_verified=False):
     token = digest({'destination': str(destination), 'identity': identity, 'files': files})
     return call(target, {'operation': 'verify', 'destination': str(destination), 'token': token,
-                         'files': files}, timeout=1800)
+                         'files': files, **({'reuse_verified':True} if reuse_verified else {})}, timeout=1800)
 
 
 def progress_process(command, request, timeout, progress):

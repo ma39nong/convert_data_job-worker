@@ -126,6 +126,68 @@ class NativeLoader:
             self._recap[key] = values
         return self._recap[key][episode_index]
 
+    def _sampling_data(self,episode_index,uid,stamps,fps,clean_idle,clean_recording_edges):
+        child=self.index['training_episodes'][episode_index]
+        limits=self.protocol['load_sampling']['numeric_limits']
+        cache=self.__dict__.setdefault('_sampling_cache',{})
+        key=(episode_index,uid,fps,clean_idle,clean_recording_edges,json.dumps(limits,sort_keys=True))
+        if key in cache:return cache[key]
+        streams = self.streams(uid)
+        reference = pq.read_table(self.root / child['parquet_path'], columns=['source_timestamp_ns'])
+        reference = reference.column(0).to_numpy()
+        lower = max(int(reference[0]), int(stamps[0]), *(rows[0][0] for rows in streams.values()))
+        upper = min(child['source_time_range_ns'][1], int(stamps[-1]) + 1)
+        from bag_worker.time_mapping import TimeMap
+        cuts = []
+        origin = int(stamps[0])
+        if clean_idle:
+            plans=self.__dict__.setdefault('_cleaning_plans',{})
+            plan_key=(uid,origin,clean_recording_edges)
+            if plan_key not in plans:
+                from .cleaning import inspect
+                arms = []
+                for group in ('left_arm', 'right_arm'):
+                    rows = streams[output_topic(group).replace('/action/command', '/state/joints')]
+                    arms.append((np.asarray([t for t, _ in rows], np.int64),
+                                 np.asarray([v for _, v in rows]), list(GROUPS[group][1])))
+                report = inspect(arms, origin, include_edges=clean_recording_edges)
+                cuts = [(int(r['start_ns']) - origin, int(r['end_ns']) - origin) for r in report['runs']]
+                plans[plan_key]=tuple(cuts)
+            cuts=list(plans[plan_key])
+        mapping = TimeMap(origin, cuts)
+        # Construct the integer nanosecond clock without float timestamp rounding.
+        lo = -(-(mapping(lower) - origin) * fps // 1_000_000_000)
+        hi = (mapping(upper - 1) - origin) * fps // 1_000_000_000
+        compact = origin + np.arange(lo, hi + 1, dtype=np.int64) * 1_000_000_000 // fps
+        timeline = np.asarray([mapping.inverse(int(t)) for t in compact], np.int64)
+        inside = (timeline >= lower) & (timeline < upper)
+        timeline, compact = timeline[inside], compact[inside]
+        actions, states, state_valid, action_valid = [], [], [], []
+        limits = self.protocol['load_sampling']['numeric_limits']
+        for g, group in enumerate(GROUPS):
+            action, va = align(streams[output_topic(group)], timeline,
+                               limits['action']['max_age_ns'] / 1e9)
+            state, vs = align(streams[output_topic(group).replace('/action/command', '/state/joints')],
+                              timeline, limits['observation.state']['max_age_ns'] / 1e9)
+            actions.append(action); states.append(state); state_valid.append(vs); action_valid.append(va)
+        # The existing model observes all body parts at once.
+        # A load-time clock can hit a camera gap between two valid native rows.
+        # Retain the row for audit, but do not supervise it with missing RGB.
+        from .native import nearest
+        images_available = np.ones(len(timeline), bool)
+        for source in self.index['sources']:
+            if source['source_episode_uid'] != uid:
+                continue
+            captures = pq.read_table(self.root / source['frame_index_path'],
+                                     columns=['capture_timestamp_ns']).column(0).to_numpy()
+            selected = nearest(captures, timeline)
+            images_available &= 2 * np.abs(captures[selected] - timeline) <= source['sampling_period_ns']
+        boundaries = np.asarray([a - mapping.totals[i] for i, (a, _) in enumerate(mapping.ranges)], np.int64)
+        clean_segment = np.searchsorted(boundaries, compact, side='right')
+        result=(timeline,compact,actions,states,state_valid,action_valid,images_available,clean_segment)
+        cache[key]=result
+        return result
+
     def _sample_episode(self, episode_index, *, purpose='bc', fps=30, clean_idle=True,
                        follow_trim_s=.3, pre_takeover_s=1., latest_round=None, auto_weight=.3, prompt_mode='stage',prompt_templates=None,reason_stage_map=None,clean_recording_edges=False):
         """Use the existing DAgger eligibility and freshness settings at load time."""
@@ -140,61 +202,16 @@ class NativeLoader:
                           pre_takeover_s=pre_takeover_s, latest_round=latest_round, auto_weight=auto_weight)
         native_horizon = horizon_lengths(stamps, labels['group_mask'], labels['segment_id'],
                                          labels['stage_tokens'], fps=fps)
-        streams = self.streams(uid)
-        reference = pq.read_table(self.root / child['parquet_path'], columns=['source_timestamp_ns'])
-        reference = reference.column(0).to_numpy()
-        lower = max(int(reference[0]), int(stamps[0]), *(rows[0][0] for rows in streams.values()))
-        upper = min(child['source_time_range_ns'][1], int(stamps[-1]) + 1)
-        from bag_worker.time_mapping import TimeMap
-        cuts = []
-        origin = int(stamps[0])
-        if clean_idle:
-            from .cleaning import inspect
-            arms = []
-            for group in ('left_arm', 'right_arm'):
-                rows = streams[output_topic(group).replace('/action/command', '/state/joints')]
-                arms.append((np.asarray([t for t, _ in rows], np.int64),
-                             np.asarray([v for _, v in rows]), list(GROUPS[group][1])))
-            report = inspect(arms, origin, include_edges=clean_recording_edges)
-            cuts = [(int(r['start_ns']) - origin, int(r['end_ns']) - origin) for r in report['runs']]
-        mapping = TimeMap(origin, cuts)
-        # Construct the integer nanosecond clock without float timestamp rounding.
-        lo = -(-(mapping(lower) - origin) * fps // 1_000_000_000)
-        hi = (mapping(upper - 1) - origin) * fps // 1_000_000_000
-        compact = origin + np.arange(lo, hi + 1, dtype=np.int64) * 1_000_000_000 // fps
-        timeline = np.asarray([mapping.inverse(int(t)) for t in compact], np.int64)
-        inside = (timeline >= lower) & (timeline < upper)
-        timeline, compact = timeline[inside], compact[inside]
+        timeline,compact,actions,states,state_valid,action_valid,images_available,clean_segment=self._sampling_data(episode_index,uid,stamps,fps,clean_idle,clean_recording_edges)
+        timeline=timeline.copy();images_available=images_available.copy()
         ids = np.searchsorted(stamps, timeline, side='right') - 1
         mask = labels['group_mask'][ids].copy()
         weights = labels['group_weight'][ids].copy()
         mask &= (timeline - stamps[ids] <= 50_000_000)[:, None]
-        actions, states, state_valid, action_valid = [], [], [], []
-        limits = self.protocol['load_sampling']['numeric_limits']
-        for g, group in enumerate(GROUPS):
-            action, va = align(streams[output_topic(group)], timeline,
-                               limits['action']['max_age_ns'] / 1e9)
-            state, vs = align(streams[output_topic(group).replace('/action/command', '/state/joints')],
-                              timeline, limits['observation.state']['max_age_ns'] / 1e9)
-            actions.append(action); states.append(state); state_valid.append(vs); action_valid.append(va)
-            mask[:, g] &= va
-        # The existing model observes all body parts at once.
-        mask[~np.all(state_valid, axis=0), :] = False
-        # A load-time clock can hit a camera gap between two valid native rows.
-        # Retain the row for audit, but do not supervise it with missing RGB.
-        from .native import nearest
-        images_available = np.ones(len(timeline), bool)
-        for source in self.index['sources']:
-            if source['source_episode_uid'] != uid:
-                continue
-            captures = pq.read_table(self.root / source['frame_index_path'],
-                                     columns=['capture_timestamp_ns']).column(0).to_numpy()
-            selected = nearest(captures, timeline)
-            images_available &= 2 * np.abs(captures[selected] - timeline) <= source['sampling_period_ns']
-        mask[~images_available, :] = False
+        for g,valid in enumerate(action_valid):mask[:,g]&=valid
+        mask[~np.all(state_valid,axis=0),:]=False
+        mask[~images_available,:]=False
         bounds = native_horizon[ids].copy()
-        boundaries = np.asarray([a - mapping.totals[i] for i, (a, _) in enumerate(mapping.ranges)], np.int64)
-        clean_segment = np.searchsorted(boundaries, compact, side='right')
         for g in range(4):
             remaining = 0
             for i in range(len(timeline) - 1, -1, -1):

@@ -17,11 +17,8 @@ def write_json(path,data):
 def digest(path):
     path=Path(path)
     if path.is_file():
-        with path.open('rb') as stream:
-            if hasattr(hashlib,'file_digest'):return hashlib.file_digest(stream,'sha256').hexdigest()
-            checksum=hashlib.sha256()
-            for block in iter(lambda:stream.read(8*1024*1024),b''):checksum.update(block)
-            return checksum.hexdigest()
+        from .verification_cache import file_digest
+        return file_digest(path)
     h=hashlib.sha256()
     for item in sorted(path.rglob('*')):
         if item.is_file():

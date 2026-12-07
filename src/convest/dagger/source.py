@@ -5,7 +5,7 @@ from pathlib import Path
 import re
 import yaml
 from convest.mcap_input import assets
-from convest.capture.transfer import manifest
+from .verification_cache import manifest
 from convest.config import digest as object_digest
 from .common import digest
 from convest.archive_policy import require_active_path

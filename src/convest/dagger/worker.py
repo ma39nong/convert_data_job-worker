@@ -9,9 +9,9 @@ import time
 from zoneinfo import ZoneInfo
 
 from convest.config import digest as object_digest
-from convest.capture.transfer import manifest
+from .verification_cache import manifest
 from convest.ingest.inputs import require_same
-from convest.gui.transport import transfer,verify_backup
+from .verification_cache import transfer,verify_backup
 from convest.gui.mcap_assets import deliver as deliver_assets
 from .input_policy import integrity, admission_file, folder_group
 from .common import digest,write_json

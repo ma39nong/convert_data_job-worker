@@ -158,8 +158,8 @@ def export(archives,output, *, dagger_policy=False):
  for source_index,episode in enumerate(archives):
   print('READ',episode.name,flush=True)
   from convest.mcap_input import integrity
-  from .input_policy import lifecycle as dagger_lifecycle
-  verified=integrity(episode, lifecycle_reader=dagger_lifecycle if dagger_policy else None);info=json.load(open(episode/'episode.json'));uid=info['episode_uid'];cam_cfg=cameras(episode,info)
+  from .input_policy import integrity as dagger_integrity
+  verified=dagger_integrity(episode) if dagger_policy else integrity(episode);info=json.load(open(episode/'episode.json'));uid=info['episode_uid'];cam_cfg=cameras(episode,info)
   streams={};vectors={};schema_hashes={};cam_data={topic:[] for topic in cam_cfg};selectors={}
   topics={}
   for group in GROUPS:

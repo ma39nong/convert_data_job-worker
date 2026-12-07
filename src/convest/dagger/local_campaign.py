@@ -16,8 +16,9 @@ import signal
 import subprocess
 import time
 
-from convest.gui.transport import ssh_args,verify_backup
-from convest.capture.transfer import manifest
+from convest.gui.transport import ssh_args
+from .verification_cache import verify_backup
+from .verification_cache import manifest
 from . import campaign,config,history_migration,bc_screening,native_workflow
 from .bc_queue import tick as bc_tick
 from .common import digest,write_json,recipe

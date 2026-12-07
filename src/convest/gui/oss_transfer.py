@@ -17,12 +17,14 @@ DEFAULT_DELIVERY = {
 
 
 def transfer(target, source, destination, files, identity, progress=lambda **kw: None,
-             guard=lambda: None, *, delivery):
+             guard=lambda: None, *, delivery, reuse_verified=False, dagger_layout=False):
     token = digest({'destination': str(destination), 'identity': identity, 'files': files})
     request = {'destination': str(destination), 'token': token, 'files': files,
                'transit_root': delivery['transit_root'], 'final_root': delivery['final_root']}
     # Reject impossible mappings before any SSH write.
     Path(destination).relative_to(Path(delivery['final_root']))
+    if reuse_verified:request['reuse_verified']=True
+    if dagger_layout:request['dagger_layout']=True
     total = sum(r['size'] for r in files)
     context = {'bytes_total': total, 'bytes_done': 0, 'transit': str(Path(delivery['transit_root']) / Path(destination).relative_to(delivery['final_root'])),
                'destination': str(destination)}

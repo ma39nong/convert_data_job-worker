@@ -6,6 +6,8 @@ from convest.config import digest as object_digest
 from convest.mcap_input import integrity as check_integrity
 from .common import digest
 
+from .verification_cache import verified,source_dependencies,manifest
+
 POLICY = 'dagger-folder-v1'
 OUTCOME_FIELDS = {'task_result', 'end_reason'}
 REQUIRED_FIELDS = ('schema_version', 'episode_id', 'episode_uid', 'session_id',
@@ -50,8 +52,12 @@ def lifecycle(source):
                 validation_report=dict(source_effective_start_time_ns=start, source_effective_end_time_ns=end))
 
 
+@verified('dagger-input-v1',dependencies=source_dependencies,bind_path=True)
 def integrity(source, progress=None):
-    return check_integrity(source, progress, lifecycle_reader=lifecycle)
+    from convest.mcap_input import assets
+    from .common import digest
+    return check_integrity(source, progress, lifecycle_reader=lifecycle,hash_reader=digest,
+        asset_reader=lambda path:assets(path,hash_reader=digest,manifest_reader=manifest))
 
 
 def required_training_streams(source):

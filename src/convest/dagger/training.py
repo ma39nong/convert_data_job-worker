@@ -14,6 +14,7 @@ import av
 import numpy as np
 import pyarrow as pa
 import pyarrow.parquet as pq
+from .verification_cache import verified
 from .common import digest,write_json
 from .native_workflow import checksums,verify_tree
 from .native_loader import NativeLoader,rgb_array,ImageDecoderPool
@@ -75,10 +76,10 @@ class DatasetWriter:
         for key in list(columns):
             if key.endswith('max_horizon'):columns[key]=np.minimum(columns[key],(n-np.arange(n))[:,None])
         dest=self.root/f'data/chunk-{ei//1000:03d}/episode_{ei:06d}.parquet';dest.parent.mkdir(parents=True,exist_ok=True)
-        arrays={k:(pa.array(v) if v.ndim==1 else pa.array(v.tolist(),type=pa.list_(pa.from_numpy_dtype(v.dtype)))) for k,v in columns.items()}
+        arrays={k:(pa.array(v) if v.ndim==1 else pa.array(v.tolist(),type=pa.list_(pa.field('element',pa.from_numpy_dtype(v.dtype))))) for k,v in columns.items()}
+        # Match the original post-Parquet schema without writing/reading it twice.
+        arrays['timestamp']=pa.array(columns['timestamp'],type=pa.float32())
         pq.write_table(pa.table(arrays),dest,compression='zstd')
-        # timestamp physical float32 is part of the LeRobot contract.
-        t=pq.read_table(dest);t=t.set_column(t.schema.get_field_index('timestamp'),'timestamp',pa.array(columns['timestamp'],type=pa.float32()));pq.write_table(t,dest,compression='zstd')
         writers={};image_audit=[]
         try:
             if video_sources:
@@ -131,6 +132,7 @@ class DatasetWriter:
         return verify(self.root)
 
 
+@verified('dagger-aligned-v1')
 def verify(root):
     root=Path(root);verify_tree(root);info=json.loads((root/'meta/info.json').read_text());fps=info['fps']
     if info.get('output_profile')!='dagger_aligned_v1' or fps not in RATES:raise ValueError('Unknown aligned DAgger profile/rate')

@@ -109,9 +109,9 @@ def _scope():
 
 
 def source_dependencies(root):
- root=Path(root).resolve()
+ root=Path(root).absolute()
  refs=json.loads((root/'episode.json').read_text()).get('assets',{})
- return sorted({str((root/ref['path']).resolve(strict=True))for ref in refs.values() if isinstance(ref,dict) and isinstance(ref.get('path'),str)})
+ return sorted({str(root/ref['path'])for ref in refs.values() if isinstance(ref,dict) and isinstance(ref.get('path'),str)})
 
 
 def _dependencies(root,reader):
@@ -119,7 +119,7 @@ def _dependencies(root,reader):
  result=[]
  for value in reader(root):
   path=Path(value)
-  if path.is_symlink():return None
+  if any(p.is_symlink()for p in (path,*path.parents)):return None
   result.append([str(path),tree_snapshot(path) if path.is_dir() else _stamp(path.stat())])
  return result
 

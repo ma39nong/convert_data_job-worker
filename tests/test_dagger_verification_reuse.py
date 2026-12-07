@@ -179,3 +179,12 @@ def test_raw_integrity_reuses_crc_and_invalidates_external_asset_changes(tmp_pat
  info=json.loads((raw/'episode.json').read_text());asset=(raw/info['assets']['task_card_ref']['path']).resolve();data=asset.read_bytes();asset.write_bytes(data+b' ')
  with pytest.raises(ValueError,match='SHA256'):input_policy.integrity(raw)
  assert len(calls)==2
+
+
+def test_cached_input_keeps_original_asset_symlink_rejection(tmp_path):
+ from dagger_fixture import episode
+ from convest.dagger import input_policy
+ raw=episode(tmp_path/'raw',interventions=1);input_policy.integrity(raw)
+ info=json.loads((raw/'episode.json').read_text());asset=(raw/info['assets']['task_card_ref']['path']).resolve()
+ original=asset.with_name('original-card.json');asset.rename(original);asset.symlink_to(original.name)
+ with pytest.raises(ValueError,match='[Ss]ymlink|符号|软链接'):input_policy.integrity(raw)

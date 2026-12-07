@@ -172,12 +172,8 @@ def build(source,output,cfg,*,purposes,guard,progress,roi=None):
     progress('native_export');export([source],temporary/'dataset',dagger_policy=True);guard()
     package=temporary/'dataset'
     write_json(audit/'codec-binding.json',dict(package=str(package.resolve()),manifest_sha256=digest(package/'meta/platform_manifest.json')))
-    progress('native_codec_audit')
-    code=run([TOOLS/'lerobot-conformance/scripts/check_lerobot.py',package,'--profile','native_indexed_v2',
-              '--phase','staging','--archive',source,'--report',audit/'upstream.json'],audit/'upstream.log')
-    if code not in (0,1,2) or not (audit/'upstream.json').is_file():raise ValueError('原生视频核验未完成：'+str(audit))
     progress('native_audit')
-    code=run(['-m','convest.dagger.native_audit',package,'--codec-report',audit/'upstream.json',
+    code=run(['-m','convest.dagger.native_audit',package,'--merged','--codec-report',audit/'upstream.json',
               '--codec-binding',audit/'codec-binding.json','--archive',source,'--report',audit/'compat-final.json'],audit/'compat.log')
     if code:raise ValueError('原生成品核验未通过，原包保留；报告：'+str(audit/'compat-final.json'))
     guard()

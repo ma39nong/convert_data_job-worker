@@ -32,7 +32,7 @@ def seal(path):
     files.append(path/'manifest.json');(path/'checksums.sha256').write_text(''.join(digest(p)+'  '+p.relative_to(path).as_posix()+'\n' for p in files))
 
 
-def episode(root,grade='A',name='episode0',*,interventions=5,result='success',missing=False,arm_idle=None,record_labels=True):
+def episode(root,grade='A',name='episode0',*,interventions=5,result='success',missing=False,arm_idle=None,record_labels=True,compliant_codec=False):
     root=Path(root);path=root/grade/name;path.mkdir(parents=True)
     origin=1_700_000_000_000_000_000;frames=100*interventions+50
     store=get_typestore(Stores.ROS2_HUMBLE);store.register(get_types_from_msg(VIDEO_DEF,VIDEO));types=store.types
@@ -44,7 +44,12 @@ def episode(root,grade='A',name='episode0',*,interventions=5,result='success',mi
     enc=[]
     for c in range(3):
         codec=av.CodecContext.create('libx264','w');codec.width=64;codec.height=48;codec.pix_fmt='yuv420p';codec.time_base=Fraction(1,10)
-        codec.options={'preset':'ultrafast','tune':'zerolatency','bf':'0','x264-params':'repeat-headers=1:annexb=1'};codec.open();enc.append(codec)
+        codec.options={'preset':'ultrafast','tune':'zerolatency','bf':'0','x264-params':'repeat-headers=1:annexb=1'}
+        if compliant_codec:
+            codec.color_range=1;codec.colorspace=1;codec.color_primaries=1;codec.color_trc=1
+            codec.options={'preset':'medium','tune':'zerolatency','crf':str(18 if c==0 else 16),'g':'30','keyint_min':'30',
+                           'sc_threshold':'0','bf':'0','x264-params':'open-gop=0:repeat-headers=1:annexb=1'}
+        codec.open();enc.append(codec)
     schemas={};channels={};counts=Counter()
     with (path/'data.mcap').open('wb') as f:
         writer=Writer(f,compression=CompressionType.ZSTD,enable_crcs=True);writer.start(profile='ros2')

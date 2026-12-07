@@ -151,8 +151,8 @@ async function openPreview(item,purpose){const p=await api(`preview?item=${encod
 function setVideo(){if(!preview)return;if(preview.native)preview.annotations=preview.annotations_by_video[$('video-key').value];$('segments').replaceChildren(...preview.annotations.segments.map(s=>{const tr=document.createElement('tr');cell(tr,s.segment_index);const t=cell(tr,`${s.start_seconds.toFixed(2)}–${s.end_seconds.toFixed(2)} 秒`);t.append(button('定位',()=>{$('video').currentTime=Math.min(s.end_seconds,Math.ceil(s.start_seconds*1000)/1000);}));cell(tr,s.label);cell(tr,s.recorded_stage+' / '+s.recorded_prompt);return tr;}));$('video').src=`/api/dagger/video?item=${encodeURIComponent(preview.item)}&purpose=${preview.purpose}&key=${encodeURIComponent($('video-key').value)}`;}
 $('trial-native-preview').onclick=()=>openPreview('trial-native','NATIVE').catch(e=>notice(e.message,true));
 $('video-key').onchange=setVideo;$('preview-close').onclick=()=>{$('video').pause();$('preview').close();};$('preview').addEventListener('close',()=>$('video').pause());$('video').ontimeupdate=()=>{const s=preview?.annotations.segments.find(s=>$('video').currentTime>=s.start_seconds&&$('video').currentTime<s.end_seconds);text($('current-stage'),s?`第 ${s.segment_index} 段 · ${s.label} · ${s.recorded_stage}`:'');};
-async function refresh(){try{render(await api('status'));if(document.querySelector('main>details').open)text($('logs'),(await api('logs')).text);}catch(e){text($('server-state'),'本机服务未连接');$('server-state').className='pill error';notice(e.message,true);}}
-(async()=>{try{const b=await api('bootstrap');token=b.token;cfg=b.snapshot.settings;fields(cfg);renderROIProfile(cfg.roi.profile);renderPromptPresets();renderGroupPolicies();for(const p of ['BC','RECAP'])$(p).checked=cfg.purposes.includes(p);render(b.snapshot);checkExportSetup();if(!b.snapshot.runtime.attached){checkServer("data_server",false);checkServer("training_server",false);}setInterval(refresh,2500);}catch(e){notice(e.message,true);}})();
+async function refresh(){try{render(await api('status'));await refreshTaskProgress();if(document.querySelector('main>details').open)text($('logs'),(await api('logs')).text);}catch(e){text($('server-state'),'本机服务未连接');$('server-state').className='pill error';notice(e.message,true);}}
+(async()=>{try{const b=await api('bootstrap');token=b.token;cfg=b.snapshot.settings;fields(cfg);renderROIProfile(cfg.roi.profile);renderPromptPresets();renderGroupPolicies();for(const p of ['BC','RECAP'])$(p).checked=cfg.purposes.includes(p);render(b.snapshot);await refreshTaskProgress();checkExportSetup();if(!b.snapshot.runtime.attached){checkServer("data_server",false);checkServer("training_server",false);}setInterval(refresh,2500);}catch(e){notice(e.message,true);}})();
 
 for(const key of ['materialize_training','training_fps'])$(key).addEventListener('change',()=>{renderMode();checkExportSetup();});
 
@@ -193,3 +193,29 @@ function syncGroupControls(running=false){
  }
 }
 for(const e of document.querySelectorAll('[data-group]'))e.addEventListener('change',()=>{syncGroupControls();dirty=true;});
+
+// Read existing task journals only; this display never controls a worker.
+function renderTaskProgress(c){
+ const panel=$('task-progress');panel.hidden=!c.available;if(!c.available)return;
+ const state=c.running?'自动处理中':c.error?'处理异常':c.status==='TRAINING28_COMPLETED_202_DEFERRED'?'训练数据已交付':'已停止';
+ text($('task-progress-state'),state);$('task-progress-state').className=c.error?'pill error':'pill';
+ const metrics=[['待处理录制',Math.max(0,c.total-c.native_ready)],['本机已验收母本',c.native_ready],['已下载 MCAP',c.downloaded],['已完整交付 28',c.delivered]];
+ $('task-progress-metrics').replaceChildren(...metrics.map(([label,value])=>{const box=document.createElement('div');box.className='task-metric';const title=document.createElement('div'),number=document.createElement('div');title.className='task-metric-label';number.className='task-metric-value';text(title,label);text(number,value);box.append(title,number);return box;}));
+ text($('task-progress-current'),`${c.current_recording||'等待本地录制'} · ${names[c.progress?.phase]||c.progress?.phase||'等待处理'}`);
+ $('task-progress-error').hidden=!c.error;text($('task-progress-error'),c.error);
+ const tracks=[
+  ['MCAP 下载',c.downloaded,c.total,c.download_status==='DOWNLOADING'?'继续下载，已完成的直接复用':'下载队列：'+c.download_status],
+  ['本地母本处理',c.native_ready,c.total,'逐条转换并验收，后续生成 full / BC / RECAP'],
+  ['202 母本上传',null,null,c.upload_202?'上传已启用':'暂缓上传，母本保留在本地'],
+  ['28 训练交付',c.delivered,c.total,'通过 OSS 上传并校验；full、BC、RECAP 全部交付后计数']
+ ];
+ $('task-progress-transfers').replaceChildren(...tracks.map(([label,done,total,note])=>{const box=document.createElement('div'),heading=document.createElement('div'),count=document.createElement('span'),track=document.createElement('div'),fill=document.createElement('div'),hint=document.createElement('p');box.className='task-transfer';heading.className='task-transfer-title';text(heading,label);text(count,done===null?(c.upload_202?'已启用':'已暂停'):`${done} / ${total}`);heading.append(count);track.className='task-track';fill.className='task-fill';
+  if(done!==null){const percent=total?Math.min(100,Math.max(0,done/total*100)):0;fill.style.width=percent+'%';track.setAttribute('role','progressbar');track.setAttribute('aria-label',label);track.setAttribute('aria-valuemin','0');track.setAttribute('aria-valuemax',String(total));track.setAttribute('aria-valuenow',String(done));track.append(fill);}else track.classList.add('task-paused');
+  hint.className='hint';text(hint,note);box.append(heading,track,hint);return box;}));
+ const clips=c.bc.filter(row=>row.pending).map(row=>`${row.date} ${row.reason} ${row.pending}/${c.bc_batch_size}`).join('；');
+ text($('task-progress-batch'),`full / RECAP 每 ${c.batch_size} 条录制封包，当前 ${c.pending_full} 条母本待封批；BC 每日期、每原因累计 ${c.bc_batch_size} 次完整接管。${clips?'待封 BC：'+clips+'。':''}收尾封存余量。`);
+}
+async function refreshTaskProgress(){
+ try{renderTaskProgress(await api('campaign'));}
+ catch(error){$('task-progress').hidden=false;text($('task-progress-state'),'进度暂时不可用');text($('task-progress-error'),error.message);$('task-progress-error').hidden=false;}
+}

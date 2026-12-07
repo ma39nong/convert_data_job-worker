@@ -204,3 +204,54 @@ def test_custom_correction_instruction_reaches_actual_bc_package(tmp_path):
    assert {task_map[i] for i in rows['task_index']}=={'Pick the selected fruit'}
   assert verify(package)['status']=='PASSED'
  assert (normal/'checksums.sha256').read_bytes()==before
+
+
+def test_sequential_bc_matches_original_decoder_and_outputs(tmp_path, monkeypatch):
+ from convest.dagger import purposes_v2 as module
+ root=tmp_path/'normal';fixture(root)
+ info=json.loads((root/'meta/info.json').read_text())
+ audits=[{'source_row':i} for i in range(48)]
+ cursor=module.ImageCursor(root,0,info)
+ try:
+  # Forward, adjacent, overlap, backward and repeated selections.
+  for start,end in [(3,5),(6,9),(15,21),(20,22),(0,2),(0,2),(40,48)]:
+   actual=list(cursor.cut(start,end,audits));expected=list(module.cut_images(root,0,info,start,end,audits))
+   assert len(actual)==len(expected)
+   for (images,audit),(old_images,old_audit) in zip(actual,expected):
+    assert audit==old_audit and images.keys()==old_images.keys()
+    for camera in images:np.testing.assert_array_equal(images[camera],old_images[camera])
+ finally:cursor.close()
+ fast=tmp_path/'fast';module.derive_v2(root,fast,'BC')
+ monkeypatch.setattr(module.ImageCursor,'cut',lambda self,start,end,audits:module.cut_images(root,0,info,start,end,audits))
+ baseline=tmp_path/'baseline';module.derive_v2(root,baseline,'BC')
+ a={p.relative_to(fast):digest(p) for p in fast.rglob('*') if p.is_file()}
+ b={p.relative_to(baseline):digest(p) for p in baseline.rglob('*') if p.is_file()}
+ assert a==b  # Includes encoded videos, numeric tables, provenance and checksums.
+
+
+def test_bc_pack_hashes_shared_input_once_per_boundary_and_detects_changes(tmp_path,monkeypatch):
+ from convest.dagger import bc_queue
+ root=tmp_path/'normal';fixture(root)
+ proof_file=root/'processing/episode_000000.json';p=json.loads(proof_file.read_text())
+ for entry in p['episode']['dagger']['segments'][:3]:entry['failure_code']='F01_early'
+ write_json(proof_file,p);checksums(root)
+ shard=tmp_path/'shard';derive_v2(root,shard,'BC');shard=shard/'F01_early'
+ cfg=defaults();cfg.update(directory_layout='legacy-v1',local_output=str(tmp_path/'out'))
+ engine=Engine(tmp_path/'run',cfg);bc_queue.enqueue(engine,shard,'A','batch')
+ clips=list(engine.state['bc_queue']['clips'].values());assert len(clips)==3
+ original=bc_queue.verify;calls=[]
+ def tracked(path):
+  if Path(path)==shard:calls.append(path)
+  return original(path)
+ monkeypatch.setattr(bc_queue,'verify',tracked)
+ result=bc_queue.pack(clips,tmp_path/'pack');assert result['episodes']==3 and len(calls)==2
+ original_rows=bc_queue.rows
+ def changed(*args):
+  value=original_rows(*args)
+  # Even content restored to the original bytes changes ctime and is rejected.
+  file=shard/'meta/tasks.jsonl';data=file.read_bytes();file.write_bytes(data)
+  return value
+ monkeypatch.setattr(bc_queue,'rows',changed)
+ with pytest.raises(ValueError,match='changed'):
+  bc_queue.pack(clips,tmp_path/'changed')
+ assert not (tmp_path/'changed').exists()

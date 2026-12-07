@@ -36,17 +36,28 @@ def enqueue(engine,shard,group,source_batch):
     engine.save();return sorted(set(keys))
 
 
+def payload_snapshot(root):
+    """Cheap change guard between full input SHA checks within one pack call."""
+    return {p.relative_to(root).as_posix():(st.st_dev,st.st_ino,st.st_size,st.st_mtime_ns,st.st_ctime_ns)
+            for p in root.rglob('*') if p.is_file() for st in [p.stat()]}
+
+
 def pack(clips,output):
     output=Path(output);binding=identity(clips)
     if output.exists():
         result=verify(output)
         if json.loads((output/'processing/lineage.json').read_text())['parent_checksums_sha256']!=binding:raise ValueError('BC pack membership differs')
         return result
-    stage=output.with_name('.'+output.name+'-'+uuid.uuid4().hex+'.partial');stage.mkdir(parents=True);tasks=[];writer=None
+    stage=output.with_name('.'+output.name+'-'+uuid.uuid4().hex+'.partial');stage.mkdir(parents=True);tasks=[];writer=None;verified={}
     for clip in clips:
         parts=[]
         for piece in clip['pieces']:
-            root=Path(piece['path']);verify(root)
+            root=Path(piece['path']);key=root.resolve()
+            if key not in verified:
+                before=payload_snapshot(root);verify(root)
+                if payload_snapshot(root)!=before:raise ValueError('BC staging clip changed during verification')
+                verified[key]=(root,before)
+            elif payload_snapshot(root)!=verified[key][1]:raise ValueError('BC staging clip changed')
             if digest(root/'checksums.sha256')!=piece['checksums_sha256']:raise ValueError('BC staging clip changed')
             info=json.loads((root/'meta/info.json').read_text());local=[json.loads(x)['task'] for x in (root/'meta/tasks.jsonl').read_text().splitlines()]
             for task in local:
@@ -66,6 +77,10 @@ def pack(clips,output):
             writer.add(c,iter([(dict(),a) for a in parts[0][1]['image_audit']]),proof,video_sources=videos(root,ei,info))
         else:
             writer.add(c,images,proof)
+    for root,before in verified.values():
+        if payload_snapshot(root)!=before:raise ValueError('BC staging clip changed during packing')
+        verify(root)
+        if payload_snapshot(root)!=before:raise ValueError('BC staging clip changed during verification')
     if writer is None:raise ValueError('Empty BC pack')
     result=writer.finish(binding,reason_code=clips[0]['reason'],correction_count=len(clips),correction_uids=[c['correction_uid'] for c in clips],selection='independent reason pack')
     output.parent.mkdir(parents=True,exist_ok=True);stage.rename(output);return result

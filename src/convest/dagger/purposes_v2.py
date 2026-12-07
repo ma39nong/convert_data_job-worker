@@ -1,5 +1,6 @@
 """BC intervention/reason shards, and complete RECAP from stored normal."""
 import json
+from contextlib import ExitStack
 from pathlib import Path
 import uuid
 import av
@@ -34,6 +35,32 @@ def cut_images(root,ei,info,start,end,audits):
             if row>=start:yield {k.removeprefix('observation.images.'):rgb_array(v,{'matrix':'bt709','range':'limited'}) for k,v in frames.items()},audits[row]
     finally:
         for v in readers.values():v.close()
+
+
+class ImageCursor:
+    """Reuse sequential decoding; restart on backward/overlapping requests."""
+    def __init__(self, root, ei, info):
+        self.paths=videos(root,ei,info);self.readers={};self.streams={};self.position=0
+
+    def close(self):
+        for reader in self.readers.values():reader.close()
+        self.readers={};self.streams={};self.position=0
+
+    def cut(self,start,end,audits):
+        if start<self.position:self.close()
+        if not self.readers:
+            try:
+                for key,(path,_) in self.paths.items():
+                    reader=av.open(str(path));self.readers[key]=reader
+                    self.streams[key]=iter(reader.decode(video=0))
+            except BaseException:
+                self.close();raise
+        while self.position<end:
+            row=self.position
+            frames={key:next(stream) for key,stream in self.streams.items()}
+            self.position+=1
+            if row>=start:
+                yield {key.removeprefix('observation.images.'):rgb_array(frame,{'matrix':'bt709','range':'limited'}) for key,frame in frames.items()},audits[row]
 
 
 def context(normal,provenance):
@@ -125,7 +152,7 @@ def derive_v2(normal,output,purpose):
         result=writer.finish(binding,source=str(normal.resolve()),selection='complete normal; no row removal',paper='https://arxiv.org/abs/2511.14759',reward_definition='Eq.5; failure penalty and per-task scale configured at training; no fabricated critic')
         outputs={'RECAP':dict(path='RECAP',**result)}
     else:
-        corrections={};interventions={}
+        corrections={};interventions={};cursors={}
         for ei,c,p,start,end,uid,identifier,r in records:
             reason=r['code'];writer=writers.get(reason)
             if writer is None:writer=writers[reason]=DatasetWriter(stage/reason,parent['fps'],'BC',tasks);writer.selection_profile=PROFILE;writer.reason_codes=sorted(reason_codes)
@@ -140,12 +167,15 @@ def derive_v2(normal,output,purpose):
             out['coarse_stage_index']=np.full(end-start,1 if r['training_stage'] is not None else 0,np.int64)
             correction=uid+':'+str(identifier);corrections.setdefault(reason,set()).add(correction)
             provenance=dict(source_episode_uid=uid,parent_episode_index=ei,parent_rows=list(range(start,end)),intervention_id=identifier,correction_uid=correction,reason_code=reason,raw_reason_code=r['raw'],quality_grade=r.get('quality_grade'),correction_subtask=r['training_stage'],correction_prompt=r['training_prompt'],reason_stage_map=r['reason_stage_map'],annotation_source='operator_reason_mapping' if r['training_stage'] else 'task_goal',original_coarse_stage_indices=c['coarse_stage_index'][start:end].tolist(),original_task_indices=c['task_index'][start:end].tolist())
-            images=lambda ei=ei,start=start,end=end,p=p:cut_images(normal,ei,info,start,end,p['image_audit'])
+            if ei not in cursors:cursors[ei]=ImageCursor(normal,ei,info)
+            images=lambda ei=ei,start=start,end=end,p=p:cursors[ei].cut(start,end,p['image_audit'])
             interventions.setdefault((reason,correction),[]).append((out,provenance,images))
-        for (reason,_),parts in interventions.items():
-            parts.sort(key=lambda part:int(part[0]['source_timestamp_ns'][0]))
-            out,proof,images=combine(parts)
-            writers[reason].add(out,images,proof)
+        with ExitStack() as stack:
+            for cursor in cursors.values():stack.callback(cursor.close)
+            for (reason,_),parts in interventions.items():
+                parts.sort(key=lambda part:int(part[0]['source_timestamp_ns'][0]))
+                out,proof,images=combine(parts)
+                writers[reason].add(out,images,proof)
         outputs={reason:dict(path=reason,correction_count=len(corrections[reason]),**w.finish(binding,source=str(normal.resolve()),reason_code=reason,correction_count=len(corrections[reason]),selection='human correction only; configurable reason target assigned by processing')) for reason,w in writers.items()}
     verify_tree(normal)
     index=dict(profile=PROFILE,purpose=purpose,parent_checksums_sha256=binding,outputs=outputs,ignored_reason_rows=ignored)

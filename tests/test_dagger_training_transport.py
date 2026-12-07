@@ -1,4 +1,5 @@
 from types import SimpleNamespace
+from pathlib import Path
 import json
 import pytest
 
@@ -120,8 +121,8 @@ def test_healthy_relay_publishes_same_identity_and_only_mount_errors_fall_back(t
             assert engine.state['transfer_relays'][0]['relay'] == relay
         else:
             assert len(direct) == 1 and 'relay:' in engine.state['transfer_fallbacks'][0]['reason']
-    assert calls == [(primary, '/mnt/final', files, 'unchanged'),
-                     (relay, '/mnt/final', files, 'unchanged')]
+    assert calls == ([(relay, '/mnt/final', files, 'unchanged')]*2 if relay_failure == 'mount' else
+                     [(relay, '/mnt/final', files, 'unchanged')])
 
 
 def test_relay_config_requires_same_final_root(tmp_path):
@@ -134,3 +135,38 @@ def test_relay_config_requires_same_final_root(tmp_path):
     path.write_text(json.dumps({'server': server, 'final_root': '/wrong'}))
     with pytest.raises(ValueError, match='same final root'):
         module.load_relay(path, policy)
+
+
+@pytest.mark.parametrize('message', ['Connection closed by host port 28', 'Connection refused',
+                                   'Connection timed out'])
+def test_prepare_connection_failure_uses_healthy_relay(tmp_path, monkeypatch, message):
+    policy = module.load_delivery(tmp_path/'absent.json')
+    primary = {'host': '28', 'port': 28, 'user': 'user'}
+    relay = {'host': '26', 'port': 26, 'user': 'user'}
+    engine = SimpleNamespace(cfg={'training_server': primary}, state={}, save=lambda: None,
+                             progress=lambda **kw: None,
+                             transfer=lambda *a, **kw: pytest.fail('Unneeded direct fallback'))
+    calls = []
+    def oss(server, *args, **kw):
+        calls.append(server)
+        kw['progress'](phase='oss_prepare')
+        if server == primary:
+            raise OSError(message)
+        return {'status': 'completed'}
+    monkeypatch.setattr(module.oss_transfer, 'transfer', oss)
+    module.configure(engine, policy, relay)
+    assert engine.transfer(primary, tmp_path, '/mnt/final', [], 'same')['status'] == 'completed'
+    assert calls == [relay]
+
+
+def test_shared_storage_verifier_uses_relay_without_redirecting_raw_archives(tmp_path):
+    policy = module.load_delivery(tmp_path/'absent.json')
+    primary, relay, raw = {'host': '28'}, {'host': '26'}, {'host': '202'}
+    calls = []
+    verify = module.verifier(lambda *a: calls.append(a) or 'verified', policy, relay)
+    destination = Path(policy['final_root'])/'tomato_sharpa/normal/dagger/full/example'
+    files = [{'path': 'x'}]
+    assert verify(primary, destination, files, 'same') == 'verified'
+    assert calls[-1] == (relay, destination, files, 'same')
+    verify(raw, Path('/data/raw'), files, 'raw')
+    assert calls[-1][0] == raw

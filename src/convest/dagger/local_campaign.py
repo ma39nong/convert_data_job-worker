@@ -94,12 +94,13 @@ def run(plan_file,settings_file,root,mode,pilot_uids=(),accepted_state=None,nati
         if len(accepted)!=18:raise ValueError('本历史任务必须明确排除18条已验收UID')
         cfg=config.validate(json.loads(Path(settings_file).read_text()))
         from convest.gui.config import ROOT as GUI_ROOT
-        from .training_transport import load_delivery,load_relay,configure as configure_transport
+        from .training_transport import load_delivery,load_relay,verifier,configure as configure_transport
         delivery=load_delivery(GUI_ROOT/'settings.json')
         relay_config=oss_relay_config
         if relay_config is None and (root/'oss-relay.json').is_file():
             relay_config=root/'oss-relay.json'
         relay=load_relay(relay_config,delivery)
+        verify_delivery=verifier(verify_backup,delivery,relay)
         write_json(root/'reports/training-delivery.json',{**delivery,'relay':relay})
         cfg.update(upload_raw=False,upload_202=False,upload_28=True,group_policies=None,
             batch_size=5,stable_seconds=0,admission_profile='historical_rgb_joint_v1')
@@ -123,11 +124,11 @@ def run(plan_file,settings_file,root,mode,pilot_uids=(),accepted_state=None,nati
             archived=campaign.migration_call(cfg['data_server'],dict(operation='archive',source=row['source'],target=row['target'],history=str(history),formal=str(formal),expected_uid=uid,expected_episode_sha=row['episode_sha256'],expected_manifest_sha=row['manifest_sha256']))
             write_json(root/'reports'/uid/'remote-archive.json',archived)
             check_stop(root)
-            retired=campaign.retire_history(cfg['data_server'],row,history,formal,proofs=proofs,verify=verify_backup)
+            retired=campaign.retire_history(cfg['data_server'],row,history,formal,proofs=proofs,verify=verify_delivery)
             write_json(root/'reports'/uid/'history-retirement.json',retired)
             record=state['records'][uid]
             if record.get('download') and Path(record['download']).exists():
-                campaign.release_download(record['download'],signature(record['download'])[1],proofs,verify_backup,root/'reports'/uid/'local-release.json')
+                campaign.release_download(record['download'],signature(record['download'])[1],proofs,verify_delivery,root/'reports'/uid/'local-release.json')
             if record.get('input') and Path(record['input']).exists():shutil.rmtree(record['input'])
             record.update(status='COMPLETED',proofs=proofs);write_json(journal,state)
 
@@ -160,7 +161,7 @@ def run(plan_file,settings_file,root,mode,pilot_uids=(),accepted_state=None,nati
                 remote=campaign.migration_call(cfg['data_server'],dict(operation='status',source=row['source'],target=row['target'],history=str(history),formal=str(formal),expected_uid=uid))
                 if remote['status']=='HISTORY_RETIRED':
                     approval=remote['retirement_approval'];evidence=approval['evidence']
-                    if row['group']in ('A','B'):campaign.verify_deliveries(evidence['proofs'],verify_backup)
+                    if row['group']in ('A','B'):campaign.verify_deliveries(evidence['proofs'],verify_delivery)
                     for path in (root/'download'/Path(row['source']).relative_to(history),root/'input'/row['date']/row['group']/row['episode']):
                         if path.exists():
                             if json.loads((path/'episode.json').read_text())['episode_uid']!=uid:raise ValueError('恢复清理UID不匹配')
@@ -239,13 +240,13 @@ def run(plan_file,settings_file,root,mode,pilot_uids=(),accepted_state=None,nati
                 engine.seal(manual=True);bc_tick(engine,force=True);engine.save()
             # Bulk remains gated until every selected pilot source is delivered.
             for row,engine in pending:
-                proofs=proofs_for(engine,row['uid']);campaign.verify_deliveries(proofs,verify_backup);all_proofs.extend(p for p in proofs if p not in all_proofs)
+                proofs=proofs_for(engine,row['uid']);campaign.verify_deliveries(proofs,verify_delivery);all_proofs.extend(p for p in proofs if p not in all_proofs)
             pilot_sources=[r['uid']for r,_ in pending]
             release_ready(force=True)
             for engine in engines.values():
                 removed=strip_payload(engine.cfg['local_output']);write_json(engine.root/'payload-release.json',dict(status='RELEASED',files=removed))
             if mode=='pilot':
-                pilot=campaign.pilot_acceptance(pilot_sources,all_proofs,verify_backup,pilot_file)
+                pilot=campaign.pilot_acceptance(pilot_sources,all_proofs,verify_delivery,pilot_file)
             if mode!='pilot':
                 if not accepted_state:raise ValueError('缺少原18条已验收交付账本，保留其history副本')
                 original=json.loads(Path(accepted_state).read_text());oldproofs={}
@@ -256,7 +257,7 @@ def run(plan_file,settings_file,root,mode,pilot_uids=(),accepted_state=None,nati
                 for row in selected:
                     if row['action']!='reuse' or state['records'][row['uid']].get('status')=='COMPLETED':continue
                     targets=[row['planned_normal_target'],row['planned_RECAP_target'],*row.get('existing_BC_targets',[])]
-                    proofs=[oldproofs[t]for t in targets];campaign.verify_deliveries(proofs,verify_backup)
+                    proofs=[oldproofs[t]for t in targets];campaign.verify_deliveries(proofs,verify_delivery)
                     release_verified(row,proofs)
                 if any(state['records'].get(r['uid'],{}).get('status')!='COMPLETED'for r in rows):raise ValueError('并非173条均已归并，保留history')
                 final=campaign.migration_call(cfg['data_server'],dict(operation='finalize',history=str(history),formal=str(formal),expected=[{k:r[k]for k in('uid','source','target')}for r in rows]))

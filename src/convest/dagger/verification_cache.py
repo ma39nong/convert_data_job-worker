@@ -22,6 +22,7 @@ def _stamp(st):return [st.st_dev,st.st_ino,st.st_size,st.st_mtime_ns,st.st_ctime
 
 
 def _root():
+ if os.environ.get('DAGGER_VERIFICATION_CACHE'):return Path(os.environ['DAGGER_VERIFICATION_CACHE'])
  from convest.config import WORKSPACE
  return Path(os.environ.get('DAGGER_VERIFICATION_CACHE',str(WORKSPACE/'outputs/dagger-ui/verification-cache-v1')))
 
@@ -82,6 +83,12 @@ def file_digest(path):
  result=h.hexdigest();_METRICS['hash_reads']+=1
  if stable:_write('files',key,{'sha256':result})
  return result
+
+
+def remember_file_digest(path,digest,stamp):
+ if _stamp(Path(path).stat())!=list(stamp):raise ValueError('Hash input changed')
+ if len(digest)!=64 or any(c not in '0123456789abcdef' for c in digest):raise ValueError('Invalid digest')
+ _write('files',_key(['file-sha256-v1',list(stamp)]),{'sha256':digest})
 
 
 def tree_snapshot(root):

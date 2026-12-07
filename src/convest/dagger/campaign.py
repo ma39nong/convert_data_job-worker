@@ -79,9 +79,9 @@ def migration_call(server, request):
     """One-shot file transaction over SSH, never installs or runs a converter on 202."""
     import shlex
     import subprocess
-    from . import history_migration
+    from . import history_migration,verification_cache
     from convest.gui.transport import ssh_args
-    code=Path(history_migration.__file__).read_text()
+    code=Path(verification_cache.__file__).read_text()+'\n'+Path(history_migration.__file__).read_text()
     result=subprocess.run([*ssh_args(server),server['host'],shlex.join(['python3','-c',code])],
         input=json.dumps(request),capture_output=True,text=True,timeout=3600)
     if result.returncode:

@@ -133,7 +133,37 @@ def summary_crc(path):
         if zlib.crc32(footer[:25],crc)!=expected:raise ValueError('MCAP Summary CRC mismatch')
 
 
-def integrity(path, progress=None, *, lifecycle_reader=None, hash_reader=None, asset_reader=None):
+def _single_pass_messages(path,evidence):
+    from mcap.reader import make_reader
+    from mcap.stream_reader import StreamReader,breakup_chunk
+    from mcap.records import Chunk,Message
+    def stamp(stat):return [stat.st_dev,stat.st_ino,stat.st_size,stat.st_mtime_ns,stat.st_ctime_ns]
+    with path.open('rb') as stream:
+        before=stamp(__import__('os').fstat(stream.fileno()))
+        reader=make_reader(stream,validate_crcs=True)
+        if reader.get_header().profile!='ros2':raise ValueError('MCAP profile must be ros2')
+        summary=reader.get_summary()
+        if not summary or not summary.statistics or not summary.chunk_indexes or any(not x.message_index_offsets for x in summary.chunk_indexes):raise ValueError('MCAP indexes/statistics missing')
+        stream.seek(0)
+        class Hashed:
+            def __init__(self):self.hash=hashlib.sha256();self.size=0
+            def read(self,size):
+                block=stream.read(size);self.hash.update(block);self.size+=len(block);return block
+        hashed=Hashed();chunks=0
+        for chunk in StreamReader(hashed,emit_chunks=True,validate_crcs=True).records:
+            if not isinstance(chunk,Chunk):continue
+            chunks+=1
+            if chunk.compression!='zstd' or not chunk.uncompressed_crc:raise ValueError('MCAP requires Zstd chunks with CRC')
+            for record in breakup_chunk(chunk,validate_crc=True):
+                if isinstance(record,Message):
+                    channel=summary.channels[record.channel_id]
+                    yield summary.schemas.get(channel.schema_id),channel,record
+        if not chunks:raise ValueError('MCAP has no chunks')
+        if hashed.size!=before[2] or stamp(__import__('os').fstat(stream.fileno()))!=before or stamp(path.stat())!=before:raise ValueError('MCAP changed during single-pass verification')
+        evidence.update(sha256=hashed.hash.hexdigest(),stamp=before)
+
+
+def integrity(path, progress=None, *, lifecycle_reader=None, hash_reader=None, asset_reader=None, single_pass=False, hash_writer=None):
     hash_reader=hash_reader or sha
     from mcap.reader import make_reader
     from mcap.stream_reader import StreamReader
@@ -146,19 +176,10 @@ def integrity(path, progress=None, *, lifecycle_reader=None, hash_reader=None, a
     for p in files:
         if progress:progress('mcap_crc',file=p.name)
         summary_crc(p)
-        with p.open('rb') as f:
-            chunks=0
-            for r in StreamReader(f,emit_chunks=True,validate_crcs=True).records:
-                if isinstance(r,Chunk):
-                    chunks+=1
-                    if r.compression!='zstd' or not r.uncompressed_crc:raise ValueError('MCAP requires Zstd chunks with CRC')
-            if not chunks:raise ValueError('MCAP has no chunks')
-        with p.open('rb') as f:
-            reader=make_reader(f,validate_crcs=True)
-            if reader.get_header().profile!='ros2':raise ValueError('MCAP profile must be ros2')
-            summary=reader.get_summary()
-            if not summary or not summary.statistics or not summary.chunk_indexes or any(not x.message_index_offsets for x in summary.chunk_indexes):raise ValueError('MCAP indexes/statistics missing')
-            for schema,ch,msg in reader.iter_messages(log_time_order=False):
+        measured={}
+        if single_pass:
+            records=_single_pass_messages(p,measured)
+            for schema,ch,msg in records:
                 if schema is None or schema.encoding!='ros2msg' or ch.message_encoding!='cdr':raise ValueError('MCAP needs embedded ROS2 CDR schemas')
                 if ch.topic in topic_types and topic_types[ch.topic]!=schema.name:raise ValueError('MCAP topic type changed between channels/volumes')
                 topic_types[ch.topic]=schema.name
@@ -167,7 +188,31 @@ def integrity(path, progress=None, *, lifecycle_reader=None, hash_reader=None, a
                     sec,ns=struct.unpack_from('<iI' if msg.data[1] else '>iI',msg.data,4)
                     if ns>=10**9 or sec*10**9+ns!=msg.publish_time:raise ValueError('MCAP capture/publish time mismatch')
                 counts[ch.topic]+=1
-        volumes.append({'name':p.relative_to(Path(path)).as_posix(),'bytes':p.stat().st_size,'sha256':hash_reader(p)})
+        else:
+            with p.open('rb') as f:
+                chunks=0
+                for r in StreamReader(f,emit_chunks=True,validate_crcs=True).records:
+                    if isinstance(r,Chunk):
+                        chunks+=1
+                        if r.compression!='zstd' or not r.uncompressed_crc:raise ValueError('MCAP requires Zstd chunks with CRC')
+                if not chunks:raise ValueError('MCAP has no chunks')
+            with p.open('rb') as f:
+                reader=make_reader(f,validate_crcs=True)
+                if reader.get_header().profile!='ros2':raise ValueError('MCAP profile must be ros2')
+                summary=reader.get_summary()
+                if not summary or not summary.statistics or not summary.chunk_indexes or any(not x.message_index_offsets for x in summary.chunk_indexes):raise ValueError('MCAP indexes/statistics missing')
+                for schema,ch,msg in reader.iter_messages(log_time_order=False):
+                    if schema is None or schema.encoding!='ros2msg' or ch.message_encoding!='cdr':raise ValueError('MCAP needs embedded ROS2 CDR schemas')
+                    if ch.topic in topic_types and topic_types[ch.topic]!=schema.name:raise ValueError('MCAP topic type changed between channels/volumes')
+                    topic_types[ch.topic]=schema.name
+                    if schema.name in (VIDEO,IMAGE,COMPRESSED,'sensor_msgs/msg/JointState','geometry_msgs/msg/WrenchStamped'):
+                        if len(msg.data)<12 or msg.data[:2] not in (b'\x00\x01',b'\x00\x00'):raise ValueError('MCAP requires ROS2 CDR1 stamped messages')
+                        sec,ns=struct.unpack_from('<iI' if msg.data[1] else '>iI',msg.data,4)
+                        if ns>=10**9 or sec*10**9+ns!=msg.publish_time:raise ValueError('MCAP capture/publish time mismatch')
+                    counts[ch.topic]+=1
+        digest=measured['sha256'] if single_pass else hash_reader(p)
+        if single_pass and hash_writer:hash_writer(p,digest,measured['stamp'])
+        volumes.append({'name':p.relative_to(Path(path)).as_posix(),'bytes':p.stat().st_size,'sha256':digest})
     expected={x['topic_metadata']['name']:x['message_count'] for x in meta['topics_with_message_count']}
     if sum(counts.values())!=meta['message_count'] or any(counts.get(k,0)!=v for k,v in expected.items()) or set(counts)-set(expected):
         raise ValueError('MCAP message counts differ from metadata')

@@ -145,27 +145,34 @@ def test_remaining_mode_cannot_start_io_before_pilot_passes(tmp_path,monkeypatch
         local_campaign.run(plan,settings,tmp_path/'run','remaining')
 
 
-def test_every_fresh_hash_detects_even_same_size_hardlink_writes(tmp_path,monkeypatch):
+def test_one_hash_per_physical_version_and_hardlink_changes_are_detected(tmp_path,monkeypatch):
     import os
     a=tmp_path/'one';a.write_bytes(b'original');b=tmp_path/'alias';os.link(a,b)
-    original=migration.hashlib.sha256;calls=[]
-    def counted():calls.append(True);return original()
-    monkeypatch.setattr(migration.hashlib,'sha256',counted)
-    first=migration.sha(a);assert migration.sha(b)==first and len(calls)==2
-    b.write_bytes(b'changed!')
-    assert migration.sha(a)!=first and len(calls)==3
+    original=Path.open;reads=[]
+    def opened(path,*args,**kw):
+        if path in (a,b) and (args[0]if args else kw.get('mode','r'))=='rb':reads.append(path)
+        return original(path,*args,**kw)
+    monkeypatch.setattr(Path,'open',opened)
+    first=migration.sha(a);assert migration.sha(b)==first and len(reads)==1
+    old=b.stat();b.write_bytes(b'changed!');os.utime(b,ns=(old.st_atime_ns,old.st_mtime_ns))
+    assert migration.sha(a)!=first and len(reads)==2
 
 
 def test_hash_refuses_file_changed_during_read(tmp_path,monkeypatch):
-    import os
-    p=tmp_path/'file';p.write_bytes(b'old')
-    original=migration.hashlib.sha256
-    class Changing:
-        def __init__(self):self.h=original()
-        def update(self,data):
-            self.h.update(data);p.write_bytes(b'new');s=p.stat();os.utime(p,ns=(s.st_atime_ns,s.st_mtime_ns+1000))
-        def hexdigest(self):return self.h.hexdigest()
-    monkeypatch.setattr(migration.hashlib,'sha256',Changing)
+    p=tmp_path/'file';p.write_bytes(b'old');original=Path.open
+    class Changed:
+        def __init__(self,stream):self.stream=stream;self.changed=False
+        def __enter__(self):return self
+        def __exit__(self,*args):self.stream.close()
+        def fileno(self):return self.stream.fileno()
+        def read(self,size):
+            data=self.stream.read(size)
+            if data and not self.changed:self.changed=True;p.write_bytes(b'new')
+            return data
+    def opened(path,*args,**kw):
+        value=original(path,*args,**kw)
+        return Changed(value)if path==p and args and args[0]=='rb'else value
+    monkeypatch.setattr(Path,'open',opened)
     with pytest.raises(ValueError,match='发生变化'):migration.sha(p)
 
 
@@ -209,3 +216,69 @@ def test_manifest_revision_is_bound_before_archival(tmp_path):
     with pytest.raises(ValueError,match='清单变化'):
         migration.archive(source,target,history,formal,info['episode_uid'],digest(source/'episode.json'),'0'*64)
     assert source.exists()and not target.exists()
+
+
+def test_archive_and_retirement_read_one_mcap_version_once(tmp_path,monkeypatch):
+ history,source,formal,target=source_and_target(tmp_path);info=json.loads((source/'episode.json').read_text());uid=info['episode_uid']
+ original=Path.open;read_sizes=[];size=(source/'data.mcap').stat().st_size
+ class Reader:
+  def __init__(self,stream):self.stream=stream
+  def __enter__(self):return self
+  def __exit__(self,*args):self.stream.close()
+  def __getattr__(self,name):return getattr(self.stream,name)
+  def read(self,n):
+   data=self.stream.read(n);read_sizes.append(len(data));return data
+ def opened(path,*args,**kw):
+  stream=original(path,*args,**kw)
+  return Reader(stream)if path.suffix=='.mcap'and args and args[0]=='rb'else stream
+ monkeypatch.setattr(Path,'open',opened)
+ migration.archive(source,target,history,formal,uid,digest(source/'episode.json'))
+ migration.retire(source,target,history,formal,uid,dict(episode_uid=uid,scope='TRAINING_VERIFIED',evidence={'receipt':'verified'}))
+ assert sum(read_sizes)==size
+ assert not source.exists()and target.exists()
+
+
+def test_standalone_remote_retirement_reuses_prior_process_evidence(tmp_path):
+ import subprocess,sys
+ from convest.dagger import verification_cache
+ history,source,formal,target=source_and_target(tmp_path);info=json.loads((source/'episode.json').read_text());uid=info['episode_uid']
+ # The live SSH program uses this exact standard-library bundle, no remote installation.
+ base=Path(__file__).parent
+ helper=(base/'verification_cache.py').read_text()if(base/'verification_cache.py').exists()else Path(verification_cache.__file__).read_text()
+ script=(base/'history_migration.py').read_text()if(base/'history_migration.py').exists()else Path(migration.__file__).read_text()
+ program=helper+'\n'+script.split("if __name__=='__main__':")[0]+"\nimport sys\nresult=dispatch(json.load(sys.stdin));print(json.dumps({'result':result,'metrics':_METRICS}))\n"
+ common=dict(source=str(source),target=str(target),history=str(history),formal=str(formal),expected_uid=uid)
+ def call(request):
+  done=subprocess.run([sys.executable,'-c',program],input=json.dumps(request),capture_output=True,text=True,check=True)
+  return json.loads(done.stdout)
+ archive=call(dict(common,operation='archive',expected_episode_sha=digest(source/'episode.json')))
+ assert archive['result']['status']=='ARCHIVE_VERIFIED'
+ retired=call(dict(common,operation='retire',approval=dict(episode_uid=uid,scope='TRAINING_VERIFIED',evidence={'receipt':'verified'})))
+ assert retired['result']['status']=='HISTORY_RETIRED'and retired['metrics']['hash_reads']==0
+
+
+def test_single_pass_mcap_keeps_all_integrity_results_with_one_data_read(tmp_path,monkeypatch):
+ from convest import mcap_input
+ raw=episode(tmp_path/'raw',interventions=5);file=raw/'data.mcap';size=file.stat().st_size
+ expected=mcap_input.integrity(raw);original=Path.open;sizes=[]
+ class Reader:
+  def __init__(self,stream):self.stream=stream
+  def __enter__(self):return self
+  def __exit__(self,*args):self.stream.close()
+  def __getattr__(self,name):return getattr(self.stream,name)
+  def read(self,n=-1):
+   data=self.stream.read(n);sizes.append(len(data));return data
+ def opened(path,*args,**kw):
+  stream=original(path,*args,**kw)
+  return Reader(stream)if path==file and args and args[0]=='rb'else stream
+ monkeypatch.setattr(Path,'open',opened)
+ actual=mcap_input.integrity(raw,single_pass=True)
+ assert actual==expected
+ assert size<=sum(sizes)<size*1.2  # One data pass plus the small indexed summary/header.
+
+
+@pytest.mark.parametrize('single_pass',[False,True])
+def test_single_pass_keeps_corrupt_chunk_rejection(tmp_path,single_pass):
+ from convest import mcap_input
+ raw=episode(tmp_path/'raw',interventions=1);file=raw/'data.mcap';data=bytearray(file.read_bytes());i=data.find(bytes.fromhex('28b52ffd'));assert i>=0;data[i+12]^=1;file.write_bytes(data)
+ with pytest.raises(Exception):mcap_input.integrity(raw,single_pass=single_pass)

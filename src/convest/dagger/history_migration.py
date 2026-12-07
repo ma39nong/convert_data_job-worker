@@ -16,39 +16,36 @@ def identity(path):
 
 
 def sha(path):
-    before=identity(path)
-    h=hashlib.sha256()
-    with Path(path).open('rb') as stream:
-        for block in iter(lambda:stream.read(8*1024*1024),b''):h.update(block)
-    if identity(path)!=before:raise ValueError('读取SHA期间文件发生变化')
-    return h.hexdigest()
+    if __package__:
+        from .verification_cache import file_digest
+    else:
+        file_digest=globals().get('file_digest')
+    if file_digest is None:
+        before=identity(path);digest=hashlib.sha256()
+        with Path(path).open('rb')as stream:
+            for block in iter(lambda:stream.read(8*1024*1024),b''):digest.update(block)
+        if identity(path)!=before:raise ValueError('读取SHA期间文件发生变化')
+        return digest.hexdigest()
+    try:return file_digest(path)
+    except ValueError as error:
+        if 'input changed' in str(error):raise ValueError('读取SHA期间文件发生变化') from None
+        raise
 
 
 def files(root, *, same_as=None):
-    """Hash each physical payload once inside a guarded archive transaction.
-
-    Only .mcap hardlink aliases can reuse the reference tree's just-verified
-    digest. The caller must freshly hash the source again before publication,
-    and freshly hash the destination in the separate retirement transaction.
-    JSON/manifest files and independent copies are always read in full.
-    """
+    """Reuse one guarded digest per physical file version, including hardlinks."""
     root=Path(root)
     if root.is_symlink() or any(p.is_symlink() for p in root.rglob('*')):
         raise ValueError('归档禁止符号链接')
-    known={r['path']:r for r in same_as[1]}if same_as else {}
-    rows=[]
-    for p in sorted(root.rglob('*')):
-        if not p.is_file():continue
-        name=p.relative_to(root).as_posix();original=Path(same_as[0])/name if same_as else None
-        if (p.suffix=='.mcap' and name in known and original.is_file()
-                and os.path.samefile(p,original) and p.stat().st_size==known[name]['size']):
-            rows.append(dict(known[name]))
-        else:rows.append(dict(path=name,size=p.stat().st_size,sha256=sha(p)))
+    before=snapshot(root)
+    rows=[dict(path=p.relative_to(root).as_posix(),size=p.stat().st_size,sha256=sha(p))
+          for p in sorted(root.rglob('*')) if p.is_file()]
+    if snapshot(root)!=before:raise ValueError('归档读取期间文件发生变化')
     return rows
 
 
 def snapshot(root):
-    return [(p.relative_to(root).as_posix(),p.stat().st_size,p.stat().st_mtime_ns,p.stat().st_ino)
+    return [(p.relative_to(root).as_posix(),*identity(p))
             for p in sorted(Path(root).rglob('*')) if p.is_file()]
 
 
@@ -71,6 +68,22 @@ def tree_digest(root):
     return h.hexdigest()
 
 
+def copy_verified(source,target):
+    """Hash the source while copying; the new stored target is checked separately."""
+    if __package__:
+        from .verification_cache import remember_file_digest,_settle
+    else:
+        remember_file_digest=globals().get('remember_file_digest');_settle=globals().get('_settle')
+    before,stable=_settle(lambda:list(identity(source)),lambda value:[value[-1]]) if _settle else (list(identity(source)),False)
+    digest=hashlib.sha256()
+    with source.open('rb') as inp,target.open('wb') as out:
+        for block in iter(lambda:inp.read(8*1024*1024),b''):
+            digest.update(block);out.write(block)
+    if list(identity(source))!=before:raise ValueError('复制期间源文件发生变化')
+    shutil.copystat(source,target)
+    if stable:remember_file_digest(source,digest.hexdigest(),before)
+
+
 def clone(source,target):
     """Hardlink immutable bulk payload, copy metadata; never edit a source inode."""
     source,target=Path(source),Path(target)
@@ -82,8 +95,8 @@ def clone(source,target):
         q.parent.mkdir(parents=True,exist_ok=True)
         if p.suffix=='.mcap':
             try:os.link(p,q)
-            except OSError:shutil.copy2(p,q)
-        else:shutil.copy2(p,q)
+            except OSError:copy_verified(p,q)
+        else:copy_verified(p,q)
         with q.open('rb') as stream:os.fsync(stream.fileno())
 
 
@@ -141,6 +154,13 @@ def archive(source,target,history,formal,expected_uid,expected_episode_sha,expec
     stamp=info.get('start_time_ns')
     if type(stamp)is not int or stamp<=0 or target.parent.parent.name!=datetime.fromtimestamp(stamp//10**9,ZoneInfo('Asia/Shanghai')).strftime('%Y%m%d'):
         raise ValueError('目标日期与真实录制开始日期不符')
+    stage=target.parent/('.'+target.name+'.migration-'+expected_uid)
+    existing_stage=stage.exists()
+    if not existing_stage:clone(source,stage)
+    # Creating an MCAP hardlink changes ctime. Hash only after that operation,
+    # so source, stage, publication and retirement share the same file evidence.
+    if sha(source/'episode.json')!=expected_episode_sha:raise ValueError('历史原包元数据已变化')
+    if expected_manifest_sha and sha(source/'manifest.json')!=expected_manifest_sha:raise ValueError('历史原包清单变化')
     before=snapshot(source);source_files=files(source)
     if snapshot(source)!=before:raise ValueError('原包仍在写入，保留')
     if source.parent.name in ('A','B'):
@@ -148,24 +168,20 @@ def archive(source,target,history,formal,expected_uid,expected_episode_sha,expec
         for row in source_files:
             if row['path'].endswith('.mcap') and declared.get(row['path'])!=row:
                 raise ValueError('A/B原始MCAP与冻结清单不一致，禁止替换已转换来源')
-    stage=target.parent/('.'+target.name+'.migration-'+expected_uid)
-    if stage.exists():
-        # Resume only an exact original clone (e.g. an auxiliary-cache miss).
-        # Edited or partly rewritten stages require explicit examination.
-        if files(stage,same_as=(source,source_files))!=source_files:raise ValueError('迁移暂存不是原包的完整副本，保留待核对：'+str(stage))
-    else:clone(source,stage)
+    if existing_stage and files(stage)!=source_files:raise ValueError('迁移暂存不是原包的完整副本，保留待核对：'+str(stage))
     for name,ref in (info.get('assets')or{}).items():
         if not isinstance(ref,dict) or not ref.get('path'):raise ValueError('无效共享资产引用')
         asset=(source/ref['path']).resolve(strict=True)
         if asset.is_relative_to(source):continue
         unit,dest_unit,dest=asset_unit(asset,history,formal)
-        expected=files(unit)
         if not dest_unit.exists():
             temporary=dest_unit.with_name('.'+dest_unit.name+'.migration-'+uuid.uuid4().hex)
             clone(unit,temporary)
+            expected=files(unit)
             if files(temporary)!=expected or files(unit)!=expected:raise ValueError('共享资产校验失败')
             dest_unit.parent.mkdir(parents=True,exist_ok=True);temporary.rename(dest_unit)
         else:
+            expected=files(unit)
             present={r['path']:r for r in files(dest_unit)}
             for row in expected:
                 if row['path']in present:
@@ -265,6 +281,8 @@ def retire(source,target,history,formal,expected_uid,approval=None):
 
 
 def dispatch(request):
+    if not __package__:
+        os.environ['DAGGER_VERIFICATION_CACHE']=str(Path(request['formal'])/'_reports/hash-cache-v1')
     operation=request.pop('operation')
     if operation=='archive':return archive(**request)
     if operation=='retire':return retire(**request)

@@ -164,7 +164,8 @@ def export(archives,output,robot="sharpa",options=None):
  episodes=[];segments=[];stats=[];lineage=[];offset=0
  for source_index,episode in enumerate(archives):
   print('READ',episode.name,flush=True)
-  from convest.mcap_input import integrity, metadata
+  from convest.mcap_input import metadata
+  from .verification import integrity
   verified=integrity(episode);info=json.load(open(episode/'episode.json'));uid=info['episode_uid'];cam_cfg=cameras(episode,info)
   if any(not c.get('camera_id') or '/' in c['camera_id'] or c['camera_id'] in ('.','..') for c in cam_cfg.values()) or '/' in uid or uid in ('.','..'):raise ValueError('原生来源/相机身份不能用作安全目录名')
   if len({c['role'] for c in cam_cfg.values()})!=len(cam_cfg):raise ValueError('RGB相机角色重复')

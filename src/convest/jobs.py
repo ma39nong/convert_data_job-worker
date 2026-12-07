@@ -33,7 +33,8 @@ def checksum(path, progress=None):
 def check_raw_ready(path,progress=None):
     """Read-only finalized SQLite bag integrity, independent of conversion eligibility."""
     path=Path(path).resolve();before=snapshot(path)
-    from .mcap_input import is_mcap,integrity
+    from .mcap_input import is_mcap
+    from .native.verification import integrity
     if is_mcap(path):
         ready=integrity(path,progress)
         if snapshot(path)!=before:raise ValueError('MCAP changed during integrity check')

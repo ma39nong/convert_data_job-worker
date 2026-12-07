@@ -67,10 +67,12 @@ def delete(spec,queue,row,remote_verified=False):
     # transfer() has just verified every remote byte and persisted its receipt.
     # Only resumed/deferred deletion needs another full remote read-back.
     if not remote_verified:
-        verify_backup(spec['data_server'],proof['destination'],proof['files'],taskid)
+        if any(f['path'].endswith('.mcap') for f in proof['files']):
+            verify_backup(spec['data_server'],proof['destination'],proof['files'],taskid,reuse_verified=True)
+        else:verify_backup(spec['data_server'],proof['destination'],proof['files'],taskid)
     if proof.get('mcap_assets'):
         from .mcap_assets import deliver
-        deliver(spec,source,proof['destination'],proof['mcap_assets'],verify_only=True)
+        deliver(spec,source,proof['destination'],proof['mcap_assets'],verify_only=True,reuse_verified=True)
     if row['state']!='deleting':
         require_same(source,proof['snapshot'])
         if quarantine.exists():raise ValueError('Unowned quarantine; retained')
@@ -182,7 +184,7 @@ def scan(spec,queue,capture,now_ns=None,should_stop=lambda:False):
         require_format(bag,spec['task'].get('input_format','rosbag'))
         if is_mcap(bag):lifecycle(bag)  # lifecycle only for archive-only categories, no payload decoding
         if converts(spec['task'],group) and spec['task'].get('output_profile')=='native_indexed_v2':
-            from convest.mcap_input import integrity
+            from convest.native.verification import integrity
             ready=integrity(bag,report)
         else:ready=check_raw_ready(bag,report) if converts(spec['task'],group) else None
         if not converts(spec['task'],group) and (bag/'collection_state.json').exists():
@@ -191,7 +193,8 @@ def scan(spec,queue,capture,now_ns=None,should_stop=lambda:False):
                 raise ValueError('录制尚未结束，等待后直接上传原文件')
         require_same(bag,snap)
         # Include every original file, not only metadata-listed SQLite volumes.
-        files=manifest(bag)
+        from convest.native.verification import manifest as cached_manifest
+        files=cached_manifest(bag) if is_mcap(bag) else manifest(bag)
         require_same(bag,snap)
         identity=digest(files)
         dest=Path(spec['task']['raw_root'])/group/bag.name
@@ -200,13 +203,15 @@ def scan(spec,queue,capture,now_ns=None,should_stop=lambda:False):
         shared=[]
         if is_mcap(bag):
             from .mcap_assets import deliver
-            shared=deliver(spec,bag,dest)
+            shared=deliver(spec,bag,dest,reuse_verified=True)
         def guard():
             require_same(bag,snap)
             if shared:
-                from convest.mcap_input import check_assets
+                from convest.native.verification import check_assets
                 check_assets(shared)
-        receipt=transfer(spec['data_server'],bag,dest,files,taskid,
+        from functools import partial
+        send=partial(transfer,reuse_verified=True) if is_mcap(bag) else transfer
+        receipt=send(spec['data_server'],bag,dest,files,taskid,
                          lambda **kw:progress(spec,group,bag.name,**kw),guard)
         guard()
         proof={'source':str(bag),'group':group,'snapshot':snap,'files':files,

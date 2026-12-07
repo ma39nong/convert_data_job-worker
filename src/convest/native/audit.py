@@ -66,12 +66,18 @@ def provenance():
         unchanged_rules='same source UID/camera/media segment, timestamps, tie-to-earlier, half-period tolerance, PTS/IDR, hashes, CDR payloads and statistics')
 
 
-def run(package, archives, report, *, phase='staging'):
+def run(package, archives, report, *, phase='staging', merged=False, codec_report=None, codec_binding=None):
     package, report = Path(package).resolve(), Path(report).resolve()
     archives = [Path(p).resolve() for p in archives]
     if (report.exists() or report.is_relative_to(package)
             or any(report.is_relative_to(p) for p in archives)):
         raise ValueError('Use a new report outside the dataset and raw archives')
+    if merged:
+        if phase != 'staging' or not codec_report or not codec_binding:
+            raise ValueError('Merged audit requires staging codec report and binding')
+        target = Path(codec_report).resolve()
+        if target.exists() or target == report or any(target.is_relative_to(p) for p in [package, *archives]):
+            raise ValueError('Use a new codec report outside datasets and archives')
     details = provenance()
     details['bundle_provenance'] = json.loads((TOOLS/'provenance.json').read_text())
     details['archives'] = [dict(path=str(p), manifest_sha256=digest(p/'manifest.json'),
@@ -90,9 +96,23 @@ def run(package, archives, report, *, phase='staging'):
             (scripts/name).write_text(value)
         command = [sys.executable, '-B', str(scripts/'check_lerobot.py'), str(package),
                    '--profile', 'native_indexed_v2', '--phase', phase, '--report', str(report)]
+        if merged:
+            command = [sys.executable, '-B', '-m', 'convest.native.audit_session',
+                       '--scripts', str(scripts), '--package', str(package), '--report', str(report),
+                       '--codec-report', str(codec_report), '--codec-binding', str(codec_binding)]
         for archive in archives:
             command += ['--archive', str(archive)]
         result = subprocess.run(command, check=False)
+    if merged and report.is_file():
+        measured = json.loads(report.read_text())
+        if measured.get('audited_input_manifest_sha256') != details['input_manifest_sha256']:
+            raise ValueError('Merged audit input binding mismatch')
+        details['audited_input_manifest_sha256'] = details['input_manifest_sha256']
+        details['input_manifest_sha256'] = digest(manifest)
+        details['dataset_fingerprint'] = json.loads(manifest.read_text())['dataset_fingerprint']
+        details['full_audits'] = measured['full_audits']
+        details['metadata_refreshes'] = measured['metadata_refreshes']
+        details['session_helper_sha256'] = digest(Path(__file__).with_name('audit_session.py'))
     if digest(manifest) != details['input_manifest_sha256']:
         raise ValueError('Dataset changed during verification')
     for entry in details['archives']:
@@ -118,6 +138,7 @@ if __name__ == '__main__':
     parser.add_argument('package', type=Path)
     parser.add_argument('--archive', type=Path, action='append', required=True)
     parser.add_argument('--report', type=Path, required=True)
+    parser.add_argument('--merged', action='store_true')
     parser.add_argument('--codec-report', type=Path,
                         help='Record measured codec results from a completed baseline audit')
     parser.add_argument('--codec-binding', type=Path,
@@ -128,7 +149,8 @@ if __name__ == '__main__':
     if (args.report.exists() or args.report.resolve().is_relative_to(args.package.resolve())
             or any(args.report.resolve().is_relative_to(p.resolve()) for p in args.archive)):
         parser.error('Use a new report outside the dataset and raw archives')
-    if args.codec_report:
+    if args.codec_report and not args.merged:
         from .codec_evidence import record
         record(args.package, args.codec_report, args.codec_binding)
-    raise SystemExit(run(args.package, args.archive, args.report))
+    raise SystemExit(run(args.package, args.archive, args.report, merged=args.merged,
+                         codec_report=args.codec_report, codec_binding=args.codec_binding))

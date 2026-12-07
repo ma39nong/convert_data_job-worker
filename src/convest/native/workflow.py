@@ -14,6 +14,7 @@ import uuid
 
 import yaml
 
+from .verification import verified
 from .common import digest,write_json
 from .support import TOOLS,recording_context
 
@@ -81,6 +82,7 @@ def verify_tree(root):
     if len(listed)!=len(set(listed)) or set(listed)!=actual:raise ValueError('原生成品文件清单不完整')
 
 
+@verified('ordinary-native-bundle-v1')
 def verify(root):
     root=Path(root);verify_tree(root)
     if (root/'native_collection.json').is_file():
@@ -178,7 +180,7 @@ def build(source,output,task,guard=lambda:None,progress=lambda phase:None):
     """Only official recorder S1 + publication checks, no DAgger business rules."""
     require_runtime()
     source=Path(source).resolve();output=Path(output)
-    from convest.mcap_input import assets,check_assets
+    from .verification import assets,check_assets
     from convest.ingest.inputs import snapshot,require_same
     before=snapshot(source);shared=assets(source);caller_guard=guard
     def guard():
@@ -209,12 +211,8 @@ def build(source,output,task,guard=lambda:None,progress=lambda phase:None):
     if code:raise ValueError('原生导出失败，原包保留；日志：'+str(audit/'export.log'))
     guard();package=temporary/'dataset'
     write_json(audit/'codec-binding.json',dict(package=str(package.resolve()),manifest_sha256=digest(package/'meta/platform_manifest.json')))
-    progress('native_codec_audit')
-    code=run([TOOLS/'lerobot-conformance/scripts/check_lerobot.py',package,'--profile','native_indexed_v2',
-              '--phase','staging','--archive',source,'--report',audit/'upstream.json'],audit/'upstream.log')
-    if code not in (0,1,2) or not (audit/'upstream.json').is_file():raise ValueError('原版核验未完成：'+str(audit))
     progress('native_audit')
-    code=run(['-m','convest.native.audit',package,'--codec-report',audit/'upstream.json',
+    code=run(['-m','convest.native.audit',package,'--merged','--codec-report',audit/'upstream.json',
               '--codec-binding',audit/'codec-binding.json','--archive',source,'--report',audit/'compat-final.json'],audit/'compat.log')
     if code:raise ValueError('原生成品核验未通过，原包保留；报告：'+str(audit/'compat-final.json'))
     guard()

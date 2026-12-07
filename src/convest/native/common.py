@@ -17,11 +17,8 @@ def write_json(path,data):
 def digest(path):
     path=Path(path)
     if path.is_file():
-        with path.open('rb') as stream:
-            if hasattr(hashlib,'file_digest'):return hashlib.file_digest(stream,'sha256').hexdigest()
-            checksum=hashlib.sha256()
-            for block in iter(lambda:stream.read(8*1024*1024),b''):checksum.update(block)
-            return checksum.hexdigest()
+        from .verification import file_digest
+        return file_digest(path)
     h=hashlib.sha256()
     for item in sorted(path.rglob('*')):
         if item.is_file():
@@ -39,6 +36,8 @@ def recipe():
         h.update(file.relative_to(tools).as_posix().encode());h.update(file.read_bytes())
     for name in ('native_worker.py','config.py'):
         h.update((root.parent/'gui'/name).read_bytes())
+    for name in ('mcap_input.py','verification_cache.py','gui/native_delivery.py','gui/mcap_assets.py','gui/raw_archive.py','jobs.py','capture/transfer.py','gui/transport.py','gui/oss_transfer.py','training/adatempo/lerobot_video.py','training/adatempo/lerobot_io.py'):
+        h.update((root.parent/name).read_bytes())
     from bag_worker import idle, idle_detection, timestamps, idle_audit
     for module in (idle,idle_detection,timestamps,idle_audit):
         h.update(Path(module.__file__).read_bytes())

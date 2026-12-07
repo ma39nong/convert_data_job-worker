@@ -8,7 +8,8 @@ import re
 from convest.config import digest
 from convest.ingest.batches import durable_json
 from convest.ingest.inputs import snapshot,require_same
-from convest.capture.transfer import manifest,ensure_real_path,verify_tree
+from convest.capture.transfer import ensure_real_path
+from convest.native.verification import manifest,verify_files as verify_tree,transfer,verify_backup
 from convest.capture.retention import check_remaining
 from convest.group_policies import source_groups,policy
 from convest.recordings import EPISODE,number
@@ -82,7 +83,7 @@ def cleanup(spec,state,batch,archive):
             r=batch['deliveries'].get(role)
             dest=str(base/batch['group']/batch['id']);identity=digest([state['owner'],batch['id'],role])
             if not r or r.get('status')!='completed' or r['destination']!=dest:raise ValueError('原生交付凭据不完整')
-            transport.verify_backup(target,dest,batch['files'],identity)
+            verify_backup(target,dest,batch['files'],identity)
     for key in batch['members']:
         r=state['recordings'][key]
         if policy(task,r['group'])['upload']:
@@ -91,10 +92,10 @@ def cleanup(spec,state,batch,archive):
             proof=json.loads(row['proof'])
             if proof['files']!=r['files'] or proof['snapshot']!=r['snapshot']:raise ValueError('原包凭据与原生成品不匹配')
             rawid=digest([raw_archive.settings(spec)['fingerprint'],row['route'],row['episode'],row['identity']])
-            transport.verify_backup(spec['data_server'],proof['destination'],proof['files'],rawid)
+            verify_backup(spec['data_server'],proof['destination'],proof['files'],rawid)
             if proof.get('mcap_assets'):
                 from .mcap_assets import deliver
-                deliver(spec,r['source'],proof['destination'],proof['mcap_assets'],verify_only=True)
+                deliver(spec,r['source'],proof['destination'],proof['mcap_assets'],verify_only=True,reuse_verified=True)
     if task.get('materialize_training'):
         from .native_delivery import pair_path
         pair=pair_path(spec,batch)
@@ -166,7 +167,7 @@ def tick(spec,capture,archive,should_stop=lambda:False):
         r=record or dict(group=group,source=str(source),state='pending')
         state['recordings'][key]=r
         try:
-            from convest.mcap_input import integrity
+            from convest.native.verification import integrity
             r['snapshot']=snap;save(spec,state)
             checked=integrity(source);guard=lambda:require_same(source,snap)
             r.update(state='processing',snapshot=snap,files=manifest(source),integrity='PASSED');save(spec,state)
@@ -206,7 +207,7 @@ def tick(spec,capture,archive,should_stop=lambda:False):
                     for role,target,base in [('202',spec['data_server'],Path(task['lerobot_root'])/'native-indexed-v2'),('28',spec['training_server'],Path(task['native_root']))]:
                         if role in batch['deliveries']:continue
                         identity=digest([state['owner'],batch['id'],role]);dest=base/batch['group']/batch['id']
-                        fn=transport.transfer if role=='202' or spec['training_delivery']['mode']=='direct' else lambda *a,**kw:oss_transfer.transfer(*a,**kw,delivery=spec['training_delivery'])
+                        fn=transfer if role=='202' or spec['training_delivery']['mode']=='direct' else lambda *a,**kw:oss_transfer.transfer(*a,**kw,delivery=spec['training_delivery'],reuse_verified=True)
                         receipt=fn(target,batch['path'],dest,batch['files'],identity,guard=lambda:verify_tree(Path(batch['path']),batch['files']))
                         batch['deliveries'][role]=receipt;save(spec,state)
                 batch['state']='uploaded';save(spec,state)

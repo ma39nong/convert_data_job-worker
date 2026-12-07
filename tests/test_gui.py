@@ -20,7 +20,7 @@ from test_capture import capture,ready
 from test_ingest import service,bag
 
 
-def local_transfer(target,source,destination,files,identity,progress=lambda **kw:None,guard=lambda:None):
+def local_transfer(target,source,destination,files,identity,progress=lambda **kw:None,guard=lambda:None, reuse_verified=False):
     token=digest({'destination':str(destination),'identity':identity,'files':files})
     request={'destination':str(destination),'token':token,'files':files}
     guard();r=remote_agent.run({**request,'operation':'prepare'})
@@ -29,7 +29,7 @@ def local_transfer(target,source,destination,files,identity,progress=lambda **kw
     return {**r,'token':token}
 
 
-def local_verify(target,destination,files,identity):
+def local_verify(target,destination,files,identity, reuse_verified=False):
     token=digest({'destination':str(destination),'identity':identity,'files':files})
     return remote_agent.run({'operation':'verify','destination':str(destination),'token':token,'files':files})
 

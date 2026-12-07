@@ -1,0 +1,84 @@
+from types import SimpleNamespace
+import json
+import pytest
+
+from convest.dagger import training_transport as module
+
+
+@pytest.mark.parametrize('purpose', ['full', 'BC', 'RECAP'])
+def test_training_routes_to_existing_oss_and_preserves_receipt(tmp_path, monkeypatch, purpose):
+    target = {'host': '28', 'port': 28, 'user': 'user'}
+    calls = []
+    receipt = {'status': 'completed', 'transit_cleaned': True}
+    def oss(*args, **kwargs):
+        calls.append((args, kwargs))
+        kwargs['guard']()
+        return receipt
+    monkeypatch.setattr(module.oss_transfer, 'transfer', oss)
+    engine = SimpleNamespace(cfg={'training_server': target}, progress=lambda **kw: None,
+                             transfer=lambda *a, **kw: pytest.fail('Direct training transfer'))
+    policy = module.load_delivery(tmp_path/'absent.json')
+    module.configure(engine, policy)
+    files = [{'path': '_SUCCESS', 'size': 1, 'sha256': 'a'*64}]
+    guards = []
+    result = engine.transfer(target, tmp_path, '/mnt/data/train_platform/datasets/'+purpose,
+                             files, 'identity', guard=lambda: guards.append(True))
+    assert result is receipt and guards == [True]
+    assert calls[0][0][3] is files and calls[0][0][4] == 'identity'
+    assert calls[0][1]['delivery'] == policy
+    assert callable(calls[0][1]['progress'])
+
+
+def test_data_server_stays_direct_and_saved_policy_is_reused(tmp_path, monkeypatch):
+    path = tmp_path/'settings.json'
+    saved = {'mode': 'oss', 'transit_root': '/mnt/oss', 'final_root': '/mnt/final'}
+    path.write_text(json.dumps({'training_delivery': saved}))
+    policy = module.load_delivery(path)
+    assert policy == saved
+    calls = []
+    engine = SimpleNamespace(cfg={'training_server': {'host': '28'}}, progress=None,
+                             transfer=lambda *a, **kw: calls.append((a, kw)) or 'direct receipt')
+    monkeypatch.setattr(module.oss_transfer, 'transfer', lambda *a, **kw: pytest.fail('202 routed to OSS'))
+    module.configure(engine, policy)
+    assert engine.transfer({'host': '202'}, tmp_path, '/data/archive', [], 'raw') == 'direct receipt'
+    assert calls[0][0][-1] == 'raw'
+
+
+@pytest.mark.parametrize('policy', [{'mode': 'invalid'}, {'final_root': '/mnt/../data'},
+                                  {'transit_root': '/mnt/data', 'final_root': '/mnt/data/train'}])
+def test_invalid_delivery_fails_without_fallback(tmp_path, policy):
+    path = tmp_path/'settings.json'
+    path.write_text(json.dumps({'training_delivery': policy}))
+    with pytest.raises(ValueError):
+        module.load_delivery(path)
+
+
+def test_disconnected_mount_falls_back_before_upload_and_records_reason(tmp_path, monkeypatch):
+    policy = module.load_delivery(tmp_path/'absent.json')
+    calls = []
+    target = {'host': '28'}
+    engine = SimpleNamespace(cfg={'training_server': target}, state={}, save=lambda: None,
+                             progress=lambda **kw: None,
+                             transfer=lambda *a, **kw: calls.append(a) or 'verified direct')
+    def unavailable(*args, **kwargs):
+        kwargs['progress'](phase='oss_prepare')
+        raise OSError('Transport endpoint is not connected: '+policy['transit_root'])
+    monkeypatch.setattr(module.oss_transfer, 'transfer', unavailable)
+    module.configure(engine, policy)
+    assert engine.transfer(target, tmp_path, '/mnt/final', [], 'id') == 'verified direct'
+    assert len(calls) == 1 and engine.state['transfer_fallbacks'][0]['actual'] == 'direct'
+
+
+@pytest.mark.parametrize('phase', ['oss_upload', 'oss_verify'])
+def test_inflight_or_integrity_errors_never_fall_back(tmp_path, monkeypatch, phase):
+    policy = module.load_delivery(tmp_path/'absent.json')
+    target = {'host': '28'}
+    engine = SimpleNamespace(cfg={'training_server': target}, progress=lambda **kw: None,
+                             transfer=lambda *a, **kw: pytest.fail('Unsafe fallback'))
+    def failed(*args, **kwargs):
+        kwargs['progress'](phase=phase)
+        raise OSError('Transport endpoint is not connected: '+policy['transit_root'])
+    monkeypatch.setattr(module.oss_transfer, 'transfer', failed)
+    module.configure(engine, policy)
+    with pytest.raises(OSError):
+        engine.transfer(target, tmp_path, '/mnt/final', [], 'id')

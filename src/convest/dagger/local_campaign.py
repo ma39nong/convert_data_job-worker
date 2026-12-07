@@ -53,7 +53,7 @@ def fetch(row,history,root,server):
     if digest(destination/'episode.json')!=row['episode_sha256'] or digest(destination/'manifest.json')!=row['manifest_sha256']:
         raise ValueError('下载元数据与已核对清单不一致')
     target=root/'input'/row['date']/row['group']/row['episode']
-    receipt=history_migration.archive(destination,target,download,root/'input',row['uid'],row['episode_sha256'])
+    receipt=history_migration.archive(destination,target,download,root/'input',row['uid'],row['episode_sha256'],row['manifest_sha256'])
     write_json(listing.parent/'local-archive.json',receipt)
     return destination,target
 
@@ -111,7 +111,7 @@ def run(plan_file,settings_file,root,mode,pilot_uids=(),accepted_state=None,nati
         def release_verified(row,proofs):
             check_stop(root)
             uid=row['uid']
-            archived=campaign.migration_call(cfg['data_server'],dict(operation='archive',source=row['source'],target=row['target'],history=str(history),formal=str(formal),expected_uid=uid,expected_episode_sha=row['episode_sha256']))
+            archived=campaign.migration_call(cfg['data_server'],dict(operation='archive',source=row['source'],target=row['target'],history=str(history),formal=str(formal),expected_uid=uid,expected_episode_sha=row['episode_sha256'],expected_manifest_sha=row['manifest_sha256']))
             write_json(root/'reports'/uid/'remote-archive.json',archived)
             check_stop(root)
             retired=campaign.retire_history(cfg['data_server'],row,history,formal,proofs=proofs,verify=verify_backup)
@@ -164,7 +164,7 @@ def run(plan_file,settings_file,root,mode,pilot_uids=(),accepted_state=None,nati
                     screen=dict(episode_uid=uid,group=row['group'],training_exported=False,full=False,RECAP=False,candidates=[],
                                 archive_source=row['target'],status='EXCLUDED_TEST_RECORDING'if'测试'in str(row.get('quality_note')or'')else'NO_REGISTERED_BC_REASON')
                     write_json(root/'reports'/uid/'bc-screen.json',screen)
-                    proof=campaign.migration_call(cfg['data_server'],dict(operation='archive',source=row['source'],target=row['target'],history=str(history),formal=str(formal),expected_uid=uid,expected_episode_sha=row['episode_sha256']))
+                    proof=campaign.migration_call(cfg['data_server'],dict(operation='archive',source=row['source'],target=row['target'],history=str(history),formal=str(formal),expected_uid=uid,expected_episode_sha=row['episode_sha256'],expected_manifest_sha=row['manifest_sha256']))
                     write_json(root/'reports'/uid/'remote-archive.json',proof)
                     retired=campaign.retire_history(cfg['data_server'],row,history,formal,screen_report=screen)
                     write_json(root/'reports'/uid/'history-retirement.json',retired)
@@ -177,7 +177,7 @@ def run(plan_file,settings_file,root,mode,pilot_uids=(),accepted_state=None,nati
                 record.update(download=str(downloaded),input=str(source),status='LOCAL_ARCHIVE_VERIFIED');write_json(journal,state)
                 if row['group']in ('C','D'):
                     screen=bc_screening.screen(source);screen['archive_source']=row['target'];write_json(root/'reports'/uid/'bc-screen.json',screen)
-                    proof=campaign.migration_call(cfg['data_server'],dict(operation='archive',source=row['source'],target=row['target'],history=str(history),formal=str(formal),expected_uid=uid,expected_episode_sha=row['episode_sha256']))
+                    proof=campaign.migration_call(cfg['data_server'],dict(operation='archive',source=row['source'],target=row['target'],history=str(history),formal=str(formal),expected_uid=uid,expected_episode_sha=row['episode_sha256'],expected_manifest_sha=row['manifest_sha256']))
                     write_json(root/'reports'/uid/'remote-archive.json',proof)
                     retired=campaign.retire_history(cfg['data_server'],row,history,formal,screen_report=screen)
                     write_json(root/'reports'/uid/'history-retirement.json',retired)

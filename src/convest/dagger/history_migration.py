@@ -10,20 +10,41 @@ from pathlib import Path
 import shutil
 import uuid
 
+def identity(path):
+    s=Path(path).stat()
+    return s.st_dev,s.st_ino,s.st_size,s.st_mtime_ns,s.st_ctime_ns
+
 
 def sha(path):
+    before=identity(path)
     h=hashlib.sha256()
     with Path(path).open('rb') as stream:
         for block in iter(lambda:stream.read(8*1024*1024),b''):h.update(block)
+    if identity(path)!=before:raise ValueError('读取SHA期间文件发生变化')
     return h.hexdigest()
 
 
-def files(root):
+def files(root, *, same_as=None):
+    """Hash each physical payload once inside a guarded archive transaction.
+
+    Only .mcap hardlink aliases can reuse the reference tree's just-verified
+    digest. The caller must freshly hash the source again before publication,
+    and freshly hash the destination in the separate retirement transaction.
+    JSON/manifest files and independent copies are always read in full.
+    """
     root=Path(root)
     if root.is_symlink() or any(p.is_symlink() for p in root.rglob('*')):
         raise ValueError('归档禁止符号链接')
-    return [dict(path=p.relative_to(root).as_posix(),size=p.stat().st_size,sha256=sha(p))
-            for p in sorted(root.rglob('*')) if p.is_file()]
+    known={r['path']:r for r in same_as[1]}if same_as else {}
+    rows=[]
+    for p in sorted(root.rglob('*')):
+        if not p.is_file():continue
+        name=p.relative_to(root).as_posix();original=Path(same_as[0])/name if same_as else None
+        if (p.suffix=='.mcap' and name in known and original.is_file()
+                and os.path.samefile(p,original) and p.stat().st_size==known[name]['size']):
+            rows.append(dict(known[name]))
+        else:rows.append(dict(path=name,size=p.stat().st_size,sha256=sha(p)))
+    return rows
 
 
 def snapshot(root):
@@ -101,7 +122,7 @@ def bind(source,target,history,formal):
     return source,target,history,formal
 
 
-def archive(source,target,history,formal,expected_uid,expected_episode_sha):
+def archive(source,target,history,formal,expected_uid,expected_episode_sha,expected_manifest_sha=None):
     source,target,history,formal=bind(source,target,history,formal)
     report_file=formal/'_reports/migrations'/expected_uid/'receipt.json'
     previous=json.loads(report_file.read_text()) if report_file.exists() else None
@@ -111,6 +132,8 @@ def archive(source,target,history,formal,expected_uid,expected_episode_sha):
         return previous
     if not source.is_dir() or sha(source/'episode.json')!=expected_episode_sha:
         raise ValueError('历史原包元数据已变化，必须重新核对')
+    if expected_manifest_sha and sha(source/'manifest.json')!=expected_manifest_sha:
+        raise ValueError('历史原包清单变化，必须重新核对')
     info=json.loads((source/'episode.json').read_text())
     if info.get('episode_uid')!=expected_uid:raise ValueError('原包UID不匹配')
     from datetime import datetime
@@ -120,11 +143,17 @@ def archive(source,target,history,formal,expected_uid,expected_episode_sha):
         raise ValueError('目标日期与真实录制开始日期不符')
     before=snapshot(source);source_files=files(source)
     if snapshot(source)!=before:raise ValueError('原包仍在写入，保留')
+    if source.parent.name in ('A','B'):
+        declared={r['path']:r for r in json.loads((source/'manifest.json').read_text()).get('files',[])}
+        for row in source_files:
+            if row['path'].endswith('.mcap') and declared.get(row['path'])!=row:
+                raise ValueError('A/B原始MCAP与冻结清单不一致，禁止替换已转换来源')
     stage=target.parent/('.'+target.name+'.migration-'+expected_uid)
     if stage.exists():
-        # A partial staging directory is retained for diagnosis, never treated as accepted.
-        raise ValueError('存在未完成迁移暂存，请先核对：'+str(stage))
-    clone(source,stage)
+        # Resume only an exact original clone (e.g. an auxiliary-cache miss).
+        # Edited or partly rewritten stages require explicit examination.
+        if files(stage,same_as=(source,source_files))!=source_files:raise ValueError('迁移暂存不是原包的完整副本，保留待核对：'+str(stage))
+    else:clone(source,stage)
     for name,ref in (info.get('assets')or{}).items():
         if not isinstance(ref,dict) or not ref.get('path'):raise ValueError('无效共享资产引用')
         asset=(source/ref['path']).resolve(strict=True)
@@ -136,7 +165,27 @@ def archive(source,target,history,formal,expected_uid,expected_episode_sha):
             clone(unit,temporary)
             if files(temporary)!=expected or files(unit)!=expected:raise ValueError('共享资产校验失败')
             dest_unit.parent.mkdir(parents=True,exist_ok=True);temporary.rename(dest_unit)
-        elif files(dest_unit)!=expected:raise ValueError('正式共享资产内容冲突：'+str(dest_unit))
+        else:
+            present={r['path']:r for r in files(dest_unit)}
+            for row in expected:
+                if row['path']in present:
+                    if present[row['path']]!=row:raise ValueError('正式共享资产内容冲突：'+str(dest_unit/row['path']))
+                    continue
+                # A local referenced-asset cache may contain only calibration
+                # from this unit so far. Add missing immutable files atomically;
+                # never replace a same-name file or merge different contents.
+                destination=dest_unit/row['path'];destination.parent.mkdir(parents=True,exist_ok=True)
+                temporary=destination.with_name('.'+destination.name+'.migration-'+uuid.uuid4().hex)
+                shutil.copy2(unit/row['path'],temporary)
+                with temporary.open('rb')as stream:os.fsync(stream.fileno())
+                if temporary.stat().st_size!=row['size']or sha(temporary)!=row['sha256']:raise ValueError('补齐共享文件校验失败')
+                try:os.link(temporary,destination)
+                except FileExistsError:
+                    if destination.stat().st_size!=row['size']or sha(destination)!=row['sha256']:raise ValueError('共享文件并发内容冲突')
+                temporary.unlink()
+        if asset.is_dir():
+            if files(asset)!=files(dest):raise ValueError('声明的共享目录内容不一致：'+name)
+        elif sha(asset)!=sha(dest):raise ValueError('声明的共享文件内容不一致：'+name)
         if ref.get('sha256') and tree_digest(dest)!=ref['sha256']:raise ValueError('声明的资产SHA不匹配：'+name)
         ref['path']=os.path.relpath(dest,target)
         if name=='task_card_ref':
@@ -151,11 +200,11 @@ def archive(source,target,history,formal,expected_uid,expected_episode_sha):
             with backup.open('rb') as stream:os.fsync(stream.fileno())
     atomic(stage/'episode.json',info)
     manifest=json.loads((stage/'manifest.json').read_text())
-    manifest['files']=[r for r in files(stage) if r['path']not in ('manifest.json','checksums.sha256')]
+    manifest['files']=[r for r in files(stage,same_as=(source,source_files)) if r['path']not in ('manifest.json','checksums.sha256')]
     atomic(stage/'manifest.json',manifest)
-    (stage/'checksums.sha256').write_text(''.join(r['sha256']+'  '+r['path']+'\n' for r in files(stage) if r['path']!='checksums.sha256'))
+    (stage/'checksums.sha256').write_text(''.join(r['sha256']+'  '+r['path']+'\n' for r in files(stage,same_as=(source,source_files)) if r['path']!='checksums.sha256'))
     with (stage/'checksums.sha256').open('rb')as stream:os.fsync(stream.fileno())
-    archive_files=files(stage)
+    archive_files=files(stage,same_as=(source,source_files))
     if snapshot(source)!=before or files(source)!=source_files:raise ValueError('迁移期间原包变化')
     bulk=lambda rows:[r for r in rows if r['path']not in ('episode.json','manifest.json','checksums.sha256')]
     if bulk(source_files)!=bulk(archive_files):raise ValueError('迁移修改了原始载荷')
@@ -173,7 +222,7 @@ def archive(source,target,history,formal,expected_uid,expected_episode_sha):
         fd=os.open(parent,os.O_RDONLY)
         try:os.fsync(fd)
         finally:os.close(fd)
-    if files(target)!=archive_files:raise ValueError('正式归档回读失败，保留所有源及隔离副本')
+    if files(target,same_as=(source,source_files))!=archive_files:raise ValueError('正式归档回读失败，保留所有源及隔离副本')
     receipt=dict(status='ARCHIVE_VERIFIED',episode_uid=expected_uid,source=str(source),target=str(target),
                  source_snapshot=before,source_files=source_files,archive_files=archive_files,
                  previous_target=str(backup)if backup else None)
@@ -190,9 +239,10 @@ def retire(source,target,history,formal,expected_uid,approval=None):
     receipt=json.loads(report_file.read_text())
     if receipt['episode_uid']!=expected_uid or receipt['source']!=str(source) or receipt['target']!=str(target):
         raise ValueError('清理凭据与源/目标不匹配')
-    if files(target)!=receipt['archive_files']:raise ValueError('正式原包校验未通过，保留history')
+    current=files(target)
+    if current!=receipt['archive_files']:raise ValueError('正式原包校验未通过，保留history')
     if source.exists():
-        if files(source)!=receipt['source_files']:raise ValueError('history原包变化，不能删除')
+        if files(source,same_as=(target,current))!=receipt['source_files']:raise ValueError('history原包变化，不能删除')
         isolated=history.parent/('.retired-'+expected_uid)
         if isolated.exists():raise ValueError('存在未完成清理隔离目录')
         source.rename(isolated);atomic(report_file,dict(receipt,status='RETIRING',isolated=str(isolated)))

@@ -143,3 +143,69 @@ def test_remaining_mode_cannot_start_io_before_pilot_passes(tmp_path,monkeypatch
     monkeypatch.setattr(campaign,'migration_call',lambda *a,**k:pytest.fail('Migrated before pilot acceptance'))
     with pytest.raises(ValueError,match='小批'):
         local_campaign.run(plan,settings,tmp_path/'run','remaining')
+
+
+def test_every_fresh_hash_detects_even_same_size_hardlink_writes(tmp_path,monkeypatch):
+    import os
+    a=tmp_path/'one';a.write_bytes(b'original');b=tmp_path/'alias';os.link(a,b)
+    original=migration.hashlib.sha256;calls=[]
+    def counted():calls.append(True);return original()
+    monkeypatch.setattr(migration.hashlib,'sha256',counted)
+    first=migration.sha(a);assert migration.sha(b)==first and len(calls)==2
+    b.write_bytes(b'changed!')
+    assert migration.sha(a)!=first and len(calls)==3
+
+
+def test_hash_refuses_file_changed_during_read(tmp_path,monkeypatch):
+    import os
+    p=tmp_path/'file';p.write_bytes(b'old')
+    original=migration.hashlib.sha256
+    class Changing:
+        def __init__(self):self.h=original()
+        def update(self,data):
+            self.h.update(data);p.write_bytes(b'new');s=p.stat();os.utime(p,ns=(s.st_atime_ns,s.st_mtime_ns+1000))
+        def hexdigest(self):return self.h.hexdigest()
+    monkeypatch.setattr(migration.hashlib,'sha256',Changing)
+    with pytest.raises(ValueError,match='发生变化'):migration.sha(p)
+
+
+def test_partial_immutable_asset_unit_adds_missing_files_without_overwriting(tmp_path):
+    history,source,formal,target=source_and_target(tmp_path)
+    info=json.loads((source/'episode.json').read_text());uid=info['episode_uid']
+    migration.archive(source,target,history,formal,uid,digest(source/'episode.json'))
+    card=(source/info['assets']['task_card_ref']['path']).resolve();unit=card.parent.parent
+    (unit/'extra.yaml').write_text('newly referenced immutable file\n')
+    second=episode(history/'early',grade='B',name='episode1',interventions=1)
+    other=json.loads((second/'episode.json').read_text());target2=formal/'20231115/B/episode1'
+    migration.archive(second,target2,history,formal,other['episode_uid'],digest(second/'episode.json'))
+    current=(target2/json.loads((target2/'episode.json').read_text())['assets']['task_card_ref']['path']).resolve()
+    assert (current.parent.parent/'extra.yaml').read_text()=='newly referenced immutable file\n'
+    current.write_text('conflicting content')
+    third=episode(history/'early',grade='B',name='episode2',interventions=1)
+    new=json.loads((third/'episode.json').read_text())
+    with pytest.raises(ValueError,match='冲突'):migration.archive(third,formal/'20231115/B/episode2',history,formal,new['episode_uid'],digest(third/'episode.json'))
+    assert third.exists()
+
+
+def test_exact_unmodified_original_stage_can_resume(tmp_path):
+    history,source,formal,target=source_and_target(tmp_path);info=json.loads((source/'episode.json').read_text())
+    uid=info['episode_uid'];stage=target.parent/('.'+target.name+'.migration-'+uid)
+    migration.clone(source,stage)
+    result=migration.archive(source,target,history,formal,uid,digest(source/'episode.json'))
+    assert result['status']=='ARCHIVE_VERIFIED' and source.exists()and target.exists()and not stage.exists()
+
+
+def test_same_inode_optimization_still_freshly_checks_before_retirement(tmp_path):
+    history,source,formal,target=source_and_target(tmp_path);info=json.loads((source/'episode.json').read_text());uid=info['episode_uid']
+    migration.archive(source,target,history,formal,uid,digest(source/'episode.json'))
+    raw=bytearray((source/'data.mcap').read_bytes());raw[100]^=1;(source/'data.mcap').write_bytes(raw)
+    approval=dict(episode_uid=uid,scope='TRAINING_VERIFIED',evidence={'receipt':'verified'})
+    with pytest.raises(ValueError):migration.retire(source,target,history,formal,uid,approval)
+    assert source.exists()and target.exists()
+
+
+def test_manifest_revision_is_bound_before_archival(tmp_path):
+    history,source,formal,target=source_and_target(tmp_path);info=json.loads((source/'episode.json').read_text())
+    with pytest.raises(ValueError,match='清单变化'):
+        migration.archive(source,target,history,formal,info['episode_uid'],digest(source/'episode.json'),'0'*64)
+    assert source.exists()and not target.exists()

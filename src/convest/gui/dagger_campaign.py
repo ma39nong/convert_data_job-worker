@@ -86,6 +86,9 @@ def snapshot(pointer):
     settings = read(Path(pointer).parent/'settings.json', {})
     from .progress_observer import processing, download
     observed = dict(processing=processing(root,pid,current,progress), download=download(download_root,downloads,inventory))
+    native_202=read(root/'native-202-status.json', {})
+    if native_202 and state.get('all_archives_completed'):
+        native_202['local_cleanup_pending']=False
     return dict(available=True, running=bool(pid), pid=pid, status=state.get('status'), telemetry=observed,
         error=state.get('error'), current=current, progress=progress,
         current_recording=inventory.get(current, {}).get('relative', current),
@@ -96,6 +99,7 @@ def snapshot(pointer):
         pending_full=sum(pending.values()), batch_size=state.get('batch_size', settings.get('batch_size')),
         bc_batch_size=state.get('bc_batch_size', settings.get('bc_batch_size')),
         upload_202=state.get('upload_202', False),
+        native_202=native_202,
         bc=[dict(date=day, reason=reason, **counts) for (day, reason), counts in sorted(bc.items())],
         gui_items=gui_items, gui_batches=gui_batches, gui_bc_queue=dict(clips=gui_clips,batches=gui_bc_batches),
         batches=batches, records=rows, download_root=str(download_root/'data'),

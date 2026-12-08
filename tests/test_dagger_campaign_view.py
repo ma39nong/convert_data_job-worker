@@ -27,6 +27,12 @@ def test_current_view_excludes_old_queue_and_superseded_records(tmp_path, monkey
     assert result['progress']['phase']=='native_audit'
     assert result['batch_size']==20 and result['bc_batch_size']==50
     assert {r['uid'] for r in result['records']}=={'current','next'}
+    assert result['native_202']=={}
+    write_json(root/'native-202-status.json',dict(status='COMPLETED',uploaded_recordings=140,total_recordings=140,verified_packages=29))
+    updated=view.snapshot(pointer)
+    assert updated['native_202']['uploaded_recordings']==140
+    # Delivery evidence is independent of the old consumer's upload switch.
+    assert updated['upload_202']is False and not updated['running']
 
 
 def test_unbound_dashboard_does_not_discover_or_start_jobs(tmp_path, monkeypatch):

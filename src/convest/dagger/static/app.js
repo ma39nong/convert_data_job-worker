@@ -197,7 +197,7 @@ for(const e of document.querySelectorAll('[data-group]'))e.addEventListener('cha
 // Read existing task journals only; this display never controls a worker.
 function renderTaskProgress(c){
  const panel=$('task-progress');panel.hidden=!c.available;if(!c.available)return;
- const state=c.running?'自动处理中':c.error?'处理异常':c.status==='TRAINING28_COMPLETED_202_DEFERRED'?'训练数据已交付':'已停止';
+ const state=c.running?'自动处理中':c.error?'处理异常':c.status==='COMPLETED'?'交付与归档已完成':c.status==='TRAINING28_COMPLETED_202_DEFERRED'?'训练数据已交付':'已停止';
  text($('task-progress-state'),state);$('task-progress-state').className=c.error?'pill error':'pill';
  const metrics=[['待处理录制',Math.max(0,c.total-c.native_ready)],['本机已验收母本',c.native_ready],['已下载 MCAP',c.downloaded],['已完整交付 28',c.delivered]];
  $('task-progress-metrics').replaceChildren(...metrics.map(([label,value])=>{const box=document.createElement('div');box.className='task-metric';const title=document.createElement('div'),number=document.createElement('div');title.className='task-metric-label';number.className='task-metric-value';text(title,label);text(number,value);box.append(title,number);return box;}));
@@ -209,10 +209,11 @@ function renderTaskProgress(c){
  const speed=rate==null?'读取速度采样中':`当前步骤读取速度 ${(rate/1024**2).toFixed(1)} MiB/s`;
  text($('task-progress-live'),observed?.active?[duration?'本步骤已用 '+duration:'',speed,observed.files?.length?'当前文件：'+observed.files.join('，'):'当前步骤尚无打开的数据文件'].filter(Boolean).join(' · '):'当前处理进程未运行');
  $('task-progress-error').hidden=!c.error;text($('task-progress-error'),c.error);
+ const mother202=c.native_202?.status==='COMPLETED'?c.native_202:null;
  const tracks=[
   ['MCAP 下载',c.downloaded,c.total,download?.rate?`当前下载：${download.recording||''} · ${download.rate} · 当前传输 ${download.percent}% · 预计剩余 ${download.eta}`:c.download_status==='DOWNLOADING'?`正在下载 ${download?.recording||''} · 等待实时速度`:'下载队列：'+c.download_status],
   ['本地母本处理',c.native_ready,c.total,'逐条转换并验收，后续生成 full / BC / RECAP'],
-  ['202 母本上传',null,null,c.upload_202?'上传已启用':'暂缓上传，母本保留在本地'],
+  ['202 母本上传',mother202?.uploaded_recordings??null,mother202?.total_recordings??null,mother202?`${mother202.verified_packages} 包已上传并验收（含原有母本）；${mother202.local_cleanup_pending?'归档收尾后清理本地载荷':'本地载荷已清理'}`:c.upload_202?'上传已启用':'暂缓上传，母本保留在本地'],
   ['28 训练交付',c.delivered,c.total,'通过 OSS 上传并校验；full、BC、RECAP 全部交付后计数']
  ];
  $('task-progress-transfers').replaceChildren(...tracks.map(([label,done,total,note])=>{const box=document.createElement('div'),heading=document.createElement('div'),count=document.createElement('span'),track=document.createElement('div'),fill=document.createElement('div'),hint=document.createElement('p');box.className='task-transfer';heading.className='task-transfer-title';text(heading,label);text(count,done===null?(c.upload_202?'已启用':'已暂停'):`${done} / ${total}`);heading.append(count);track.className='task-track';fill.className='task-fill';

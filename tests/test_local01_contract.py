@@ -214,33 +214,3 @@ def test_export_and_numeric_chunk_are_read_only_and_unknown_is_nullable(tmp_path
     assert config['discount_factor'] is None and config['bin_edges'] is None
     with pytest.raises(ValueError, match='new directory'):
         build(tmp_path / 'full', catalog, out)
-
-
-def test_terminal_revision_changes_only_ending_and_keeps_parent_source_immutable(tmp_path):
-    from convest.local01.terminal_review import review_terminal, apply_review
-    c,ctx,prov,native=recording()
-    ctx['episode']['end_reason']='operator stop'
-    ctx['episode']['quality']['execution']=dict(outcome='FINISHED',recorder_closed=True)
-    source=tmp_path/'full/B/batch';published_fixture(source,c,ctx,prov)
-    catalog=tmp_path/'catalog.gz'
-    with gzip.open(catalog,'wt') as stream:json.dump(dict(records=[native]),stream)
-    parent=tmp_path/'v1';build(tmp_path/'full',catalog,parent)
-    before=snapshot(parent);before_source=snapshot(tmp_path/'full')
-    old=pq.read_table(parent/'value/episode_value_index.parquet')
-    assert old['is_terminal'][-1].as_py() is None
-    raw=dict(episode=ctx['episode'],raw_root='/raw/fixture',episode_sha256='raw',events_sha256='events')
-    full=dict(episode=ctx['episode'],effective_group='B',first_export_ns=int(c['source_timestamp_ns'][0]),
-              last_export_ns=int(c['source_timestamp_ns'][-1]),owner_last_ns=int(c['source_timestamp_ns'][-1]),
-              last_contexts=[],events=[],context_sha256=hashlib.sha256((source/'processing/sources/fixture.json').read_bytes()).hexdigest())
-    review=review_terminal(raw,full,(full['first_export_ns'],full['last_export_ns']),user_success_confirmed=True)
-    review['frames']=60
-    audit=tmp_path/'audit.json';audit.write_text(json.dumps(dict(records=[review])))
-    identity=tmp_path/'identity.json';identity.write_text('{}')
-    out=tmp_path/'v2';result=apply_review(parent,audit,out,identity)
-    assert result['parent_view_unchanged'] and result['source_tree_unchanged']
-    assert snapshot(parent)==before and snapshot(tmp_path/'full')==before_source
-    new=pq.read_table(out/'value/episode_value_index.parquet')
-    assert new['is_terminal'][-1].as_py() is True and new['terminal_row_is_proxy'][-1].as_py()
-    for key in old.column_names:
-        if key not in ('terminal_status','is_terminal','is_truncated','bootstrap_required'):assert old[key].equals(new[key])
-    assert (out/'samples/local01_candidates.parquet').read_bytes()==(parent/'samples/local01_candidates.parquet').read_bytes()

@@ -1,6 +1,6 @@
 # Local01 与完整 Episode Value 数据审查（2026-12-08）
 
-后续终止证据复核已更新为 **130 条可确认、10 条待补末端映射证据**，详见 [终止复核报告](terminal-review-20261208.md)。下文 12/128 是 v1 的历史审查快照，不能继续作为当前 v2 结论。
+当前数据处理冻结基准为 **31f5bee**，对应独立索引 **v1-20261208**。后续终止审查代码已撤销，128 条终止字段的历史审查状态不再作为数据端待办，140 条人工审核成功结果保持不变。已有 v2 导出与[终止复核报告](terminal-review-20261208.md)仅保留历史记录，不作为本轮选定基准。后续 Reward、Return、Value Model、Advantage 全部转入 tomato-openpi 的 franka-sharpa-recap，数据端不再扩展。
 
 本次已完成实际代码审查、独立索引生成与数据接口验收。未启动训练、未做算法对比、未确定奖励权重。原始 MCAP、normal/full、BC、RECAP 不改写；没有复制视频。训练工程 `/home/user/tomato-openpi` 的 `franka-sharpa-recap` 未改动。
 

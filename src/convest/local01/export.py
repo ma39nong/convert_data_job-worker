@@ -195,8 +195,17 @@ def _value_schema():
         ('return_status', pa.string()), ('source_time_gap_after', pa.bool_())])
 
 
-def build(source_root, catalog_path, output, *, horizon=50):
+def build(source_root, catalog_path, output, *, horizon=50, generation=None):
     source_root, output = Path(source_root).resolve(), Path(output).absolute()
+    negative_window_s = None
+    if generation is not None:
+        from .config import validate, label_configuration
+        generation = dict(generation, config=validate(generation['config']))
+        if generation['config']['mode'] != 'local_intervention':
+            raise ValueError('Local01 builder requires local_intervention mode')
+        if Path(generation['config']['source_root']).resolve()!=source_root or horizon!=generation['config']['horizon']:
+            raise ValueError('RECAP generation/source contract mismatch')
+        negative_window_s = generation['config']['negative_window_s']
     if output.exists() or output.resolve().is_relative_to(source_root):
         raise ValueError('Output must be a new directory outside the input tree')
     with gzip.open(catalog_path, 'rt') as stream:
@@ -263,7 +272,7 @@ def build(source_root, catalog_path, output, *, horizon=50):
                 if (provenance['source_timestamp_ns'] != c['source_timestamp_ns'].tolist()
                         or len(provenance['image_audit']) != n):
                     raise ValueError('Normal row/provenance/image mapping mismatch')
-                result = analyse(c, context, provenance, native, horizon=horizon)
+                result = analyse(c, context, provenance, native, horizon=horizon, negative_window_s=negative_window_s)
                 candidates_table = candidates(c, result, provenance, native, root, ei, sample_count, horizon)
                 sample_writer.write_table(candidates_table)
                 sample_count += len(candidates_table)
@@ -392,9 +401,17 @@ def build(source_root, catalog_path, output, *, horizon=50):
         training_started=False))
     write_json(stage / 'meta/info.json', dict(schema=VERSION, created_ns=time.time_ns(), fps=30,
                                              horizon=horizon, summary=summary, source_root=str(source_root)))
+    if generation is not None:
+        write_json(stage / 'meta/generation.json', dict(**generation, labels=label_configuration(generation['config']),
+                   native_catalog_sha256=digest(catalog_path), source_identities={u:dict(dataset=s['dataset'],
+                       source_manifest_sha256=s['source_manifest_sha256'],native_fingerprint=s['native']['dataset_fingerprint'])
+                       for u,s in sources.items()}))
     files = [dict(path=str(p.relative_to(stage)), size=p.stat().st_size, sha256=digest(p))
              for p in sorted(stage.rglob('*')) if p.is_file()]
-    write_json(stage / 'manifest.json', dict(files=files))
+    manifest = dict(files=files)
+    if generation is not None:
+        manifest['generation'] = generation
+    write_json(stage / 'manifest.json', manifest)
     write_json(stage / '_SUCCESS', dict(manifest_sha256=digest(stage / 'manifest.json'), source_tree_unchanged=True))
     output.parent.mkdir(parents=True, exist_ok=True)
     stage.rename(output)

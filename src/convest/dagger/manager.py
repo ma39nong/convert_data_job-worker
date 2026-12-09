@@ -76,6 +76,22 @@ class Manager:
             root=self.current()
             if root and alive(read(root/'runtime.json',{}),root):write_json(root/'stop-request.json',dict(requested_ns=time.time_ns()))
             return self.snapshot()
+    def generate_recap(self,value):
+        """One-shot labels operation in the existing worker/run/status machinery."""
+        from convest.config import digest
+        with self.lock:
+            if self.status()['state'] in ('starting','running','stopping'):
+                raise ValueError('请等待当前作业收尾后生成RECAP标签')
+            cfg=config.for_gui(value)
+            self.settings=cfg;write_json(self.root/'settings.json',cfg)
+            root=self.root/'runs'/digest(['recap-view',cfg,time.time_ns()])[:20]
+            root.mkdir(parents=True);write_json(root/'spec.json',cfg)
+            env={**os.environ,'PYTHONUNBUFFERED':'1','PYTHONPATH':str(Path(__file__).resolve().parents[2]),'OPENBLAS_NUM_THREADS':'1','OMP_NUM_THREADS':'1'}
+            with (root/'worker.log').open('a') as log:
+                self.child=subprocess.Popen([sys.executable,'-u','-m','convest.dagger.worker','--spec',str(root/'spec.json'),'--recap-view'],stdout=log,stderr=log,env=env,start_new_session=True)
+            write_json(root/'runtime.json',dict(state='starting',pid=self.child.pid,operation='recap_view'))
+            write_json(self.root/'current.json',dict(version=root.name))
+            return self.snapshot()
     def flush(self):
         with self.lock:
             if self.status()['state']!='running':raise ValueError('请先开始处理，再提前封批')
@@ -103,6 +119,7 @@ class Manager:
             volume=next(p for p in (output,*output.parents) if p.is_dir())
             disk=shutil.disk_usage(volume)
             return dict(trial_report=read(self.root/'local-trial-report.json'),disk=dict(free=disk.free,total=disk.total),settings=self.settings,runtime=self.status(),progress=read(root/'progress.json',{}) if root else {},
+                recap_job=dict(runtime=self.status(),progress=read(root/'progress.json',{}),result=read(root/'recap-result.json',{})) if root and read(root/'runtime.json',{}).get('operation')=='recap_view' else None,
                 items=items,batches=state.get('batches',[]),bc_queue=state.get('bc_queue',{}),pending=sum(i['state']=='converted' and not i.get('batch_id') for i in items))
     def logs(self):
         root=self.current()

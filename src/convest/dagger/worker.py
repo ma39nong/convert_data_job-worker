@@ -349,10 +349,14 @@ class Engine:
 
 def main():
     import os
-    p=argparse.ArgumentParser();p.add_argument('--spec',required=True);a=p.parse_args()
+    p=argparse.ArgumentParser();p.add_argument('--spec',required=True);p.add_argument('--recap-view',action='store_true');a=p.parse_args()
     spec=Path(a.spec);cfg=json.loads(spec.read_text());root=spec.parent
     with (root/'worker.lock').open('a') as lock:
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        if a.recap_view:
+            from convest.local01.worker import run
+            run(root,cfg)
+            return
         write_json(root/'runtime.json',dict(state='running',pid=os.getpid()))
         engine=Engine(root,cfg)
         try:

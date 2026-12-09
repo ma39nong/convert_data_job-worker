@@ -19,11 +19,12 @@ LEGACY='dagger_masked_30hz_v1'
 
 
 def defaults():
+    from convest.local01.config import defaults as recap_defaults
     roi_python=Path.home()/'sharpa-pi05/.venv/bin/python'
     # Only reuse statistics whose identity matches the reviewed in-hand119 model.
     candidates=(ROOT/'resources/inhand119/norm_stats.json',Path.home()/'tomato-openpi/assets/tomato_in_hand119_rgb_crop_v3_r1_delta_30hz/norm_stats.json')
     norm_stats=next((str(p) for p in candidates if p.is_file() and file_digest(p)=='8b06358841e0570ff842883ab8a49a0fd3c9be7b68b59820d93741cd8a06ccde'),'')
-    return dict(group_policies=None,admission_profile='recorder_complete_v1',schema_version=1,directory_layout=DATED,output_profile=NATIVE,source='',local_output=str(ROOT/'datasets'),
+    return dict(recap_generation=recap_defaults(),group_policies=None,admission_profile='recorder_complete_v1',schema_version=1,directory_layout=DATED,output_profile=NATIVE,source='',local_output=str(ROOT/'datasets'),
       data_server=dict(host='192.168.10.202',user='user',port=22),
       training_server=dict(host='28',user='mengxiang',port=28),
       raw_root=DATA+'/mcap/sharpa/full-block-more/dagger',
@@ -46,6 +47,7 @@ def validate(value):
         value={**value,'output_profile':LEGACY}
     if isinstance(value,dict):
         value={**value}
+        value.setdefault('recap_generation',defaults()['recap_generation'])
         value.setdefault('admission_profile','recorder_complete_v1')
         value.setdefault('directory_layout',LEGACY_DIRECTORIES)
         value.setdefault('group_policies',None)
@@ -58,6 +60,8 @@ def validate(value):
         for name in ('bc_root','recap_root'):value.setdefault(name,defaults()[name])
     if not isinstance(value,dict) or set(value)!=set(defaults()):raise ValueError('DAgger 设置格式无效')
     cfg=deepcopy(value)
+    from convest.local01.config import validate as validate_recap
+    cfg['recap_generation']=validate_recap(cfg['recap_generation'])
     if cfg['admission_profile'] not in ('recorder_complete_v1','historical_rgb_joint_v1','rgb_joint_v1'):raise ValueError('未知DAgger准入配置')
     if cfg['directory_layout'] not in (DATED,LEGACY_DIRECTORIES):raise ValueError('目录布局无效')
     from .group_policies import validate as validate_groups
@@ -135,7 +139,7 @@ def for_gui(value):
 
 def identity(cfg):
     # The batch size can change prospectively without reconverting old episodes.
-    settings={k:v for k,v in cfg.items() if k not in ('batch_size','bc_batch_size','poll_seconds','stable_seconds','prompt_presets','reason_presets') and not (k in ('group_policies','prompt_templates','reason_stage_map') and v is None) and not (k=='directory_layout' and v==LEGACY_DIRECTORIES)}
+    settings={k:v for k,v in cfg.items() if k not in ('recap_generation','batch_size','bc_batch_size','poll_seconds','stable_seconds','prompt_presets','reason_presets') and not (k in ('group_policies','prompt_templates','reason_stage_map') and v is None) and not (k=='directory_layout' and v==LEGACY_DIRECTORIES)}
     norm=Path(cfg['roi']['norm_stats']) if cfg['roi']['norm_stats'] else None
     return digest(dict(settings=settings,recipe=recipe(),norm_stats_sha256=file_digest(norm) if cfg['image_mode']=='four' and norm and norm.is_file() else None))[:20]
 

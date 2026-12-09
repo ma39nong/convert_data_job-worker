@@ -123,6 +123,15 @@ class Handler(BaseHTTPRequestHandler):
             body=json.loads(self.rfile.read(length));route=urlsplit(self.path).path;m=self.server.manager
             if route.startswith('/api/dagger/'):
                 action=route.rsplit('/',1)[-1];d=self.server.dagger
+                if action in ('recap-generate','recap-stop'):
+                    from .dagger_campaign import snapshot
+                    from convest.dagger.config import ROOT as DAGGER_ROOT
+                    if action=='recap-generate':
+                        if snapshot(DAGGER_ROOT/'campaign-current.json').get('running'):
+                            raise ValueError('请等待当前转换任务收尾后生成RECAP标签')
+                        return self.send(d.generate_recap(body))
+                    if d.status().get('operation')!='recap_view':raise ValueError('当前没有RECAP标签任务')
+                    return self.send(d.stop())
                 if action=='prepare-roi':
                     from convest.dagger.config import defaults as dagger_defaults,validate as dagger_validate
                     from convest.dagger.resources import check

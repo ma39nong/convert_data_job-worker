@@ -48,7 +48,7 @@ def _remaining(known, event_ids, condition, boundary, cap, horizon):
     return result
 
 
-def analyse(columns, context, provenance, native, *, horizon=50):
+def analyse(columns, context, provenance, native, *, horizon=50, negative_window_s=None):
     """Return per-row/per-part labels and event audit, retaining Unknown explicitly.
 
     Condition -1 is an internal Unknown sentinel, not a negative condition.
@@ -160,6 +160,11 @@ def analyse(columns, context, provenance, native, *, horizon=50):
     conflicts = np.zeros((n, 4), bool)
     events = []
     pre_s, pre_source = _window(provenance, native)
+    if negative_window_s is not None:
+        if (isinstance(negative_window_s,bool) or not isinstance(negative_window_s,(int,float))
+                or not math.isfinite(negative_window_s) or negative_window_s<=0):
+            raise ValueError('Explicit negative window must be finite and positive')
+        pre_s, pre_source = float(negative_window_s), 'recap_generation.negative_window_s'
     stage_numbers = {'harvest': 1, 'pickup': 2, 'adjust': 3, 'return': 4}
     numeric = {}
     for part, name in enumerate(PARTS):

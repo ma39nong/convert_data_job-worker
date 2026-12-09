@@ -34,7 +34,12 @@ class Server(ThreadingHTTPServer):
     def dagger_snapshot(self):
         from .dagger_campaign import attached_snapshot
         from convest.dagger.config import ROOT as DAGGER_ROOT
-        return attached_snapshot(self.dagger.snapshot(), DAGGER_ROOT/'campaign-current.json')
+        base=self.dagger.snapshot()
+        result=attached_snapshot(base, DAGGER_ROOT/'campaign-current.json')
+        if base.get('recap_job'):
+            # Keep historical conversion records, but show the current label job.
+            result.update(runtime=base['runtime'],progress=base['progress'])
+        return result
 
     def server_close(self):
         self.cleanup_stopped.set()

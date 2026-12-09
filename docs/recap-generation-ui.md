@@ -74,3 +74,15 @@ item = read_chunk(view_path, sample_index)
 也可直接读 `local01_candidates.parquet` 和 `lineage/source_mapping.json` 实现训练工程自己的适配器；按源 UID 划分数据，不能将 Unknown 当负条件。Full 标签视图的 `value/full_episode_index.parquet` 保留原 `recap.*` 等标签列和观测/状态/动作来源引用，并通过 lineage 关联原视频。Full 模式不使用本地01扩窗，不改旧 Full RECAP 产物。
 
 本功能只完成数据生成和可读取接口。Advantage Prompt、Masked Flow Matching 与采样适配由训练分支后续接入；本次没有更改现有训练方法或启动训练。
+
+## 本项目正式 2 秒数据
+
+已通过实际 UI 提交及既有 Worker 完成生成，正式输入路径：
+
+```text
+/mnt/data/train_platform/datasets/tomato_sharpa/normal/dagger/recap_views/local_2.0s/af651f91e7d8ecbc84d6
+```
+
+140 条完整轨迹、626,481 帧、393 次接管；336 个同部位正负成对候选事件。有效正候选 130,210 个去重时间步 / 260,420 个部位样本；有效负候选 19,962 个去重时间步 / 40,762 个部位样本。393 个事件均记录 `pre_takeover_s=2.0`，共 301,182 个已知候选部位样本。负窗口上限 60 帧，Action Chunk 仍为 50×58；不是把所有窗口都强制填满。
+
+数据生成代码版本 `4848826`，源码树 SHA 和配置以输出 `meta/generation.json` 为准。后续仅界面状态/文档改进不改变生成核心源码树，同配置再次提交会校验复用这一视图。旧 Local01 V1、原 Full RECAP 和 normal/full 均保留。

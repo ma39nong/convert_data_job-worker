@@ -114,3 +114,13 @@ def test_http_submission_uses_existing_manager_worker_and_spec(tmp_path,monkeypa
         assert 'convest.dagger.worker' in calls[0] and '--recap-view' in calls[0]
         spec=Path(calls[0][calls[0].index('--spec')+1]);assert json.loads(spec.read_text())['recap_generation']==cfg['recap_generation']
     finally:s.shutdown();s.server_close();t.join()
+
+
+def test_completed_campaign_does_not_hide_current_label_job(monkeypatch):
+    from convest.gui.server import Server
+    import convest.gui.dagger_campaign as campaign
+    base=dict(runtime=dict(state='running',operation='recap_view'),progress=dict(phase='recap_labels'),recap_job=dict(result={}))
+    monkeypatch.setattr(campaign,'attached_snapshot',lambda b,p:dict(b,runtime=dict(state='stopped'),progress=dict(phase='old'),items=['history']))
+    server=SimpleNamespace(dagger=SimpleNamespace(snapshot=lambda:base))
+    result=Server.dagger_snapshot(server)
+    assert result['runtime']==base['runtime'] and result['progress']==base['progress'] and result['items']==['history']

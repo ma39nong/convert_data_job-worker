@@ -55,7 +55,7 @@ def run(root,cfg):
     root=Path(root);config=validate(cfg['recap_generation'])
     def progress(**kw):write_json(root/'progress.json',dict(updated_ns=time.time_ns(),operation='recap_view',**kw))
     def runtime(state,**kw):write_json(root/'runtime.json',dict(state=state,pid=os.getpid(),operation='recap_view',**kw))
-    runtime('running');progress(phase='recap_labels',episode='复用已有normal/full，仅生成标签索引')
+    runtime('running');progress(phase='recap_labels',episode='复用已有轨迹和源视频，生成LeRobot RECAP')
     data,version=code_bundle();request=dict(config=config,code_version=version,code_base64=base64.b64encode(data).decode(),zip_sha256=hashlib.sha256(data).hexdigest())
     write_json(root/'recap-request.json',dict(config=config,code_version=version,zip_sha256=request['zip_sha256']))
     cmd=[*ssh_args(cfg['training_server']),cfg['training_server']['host'],shlex.join([config['python'],'-u','-c',BOOTSTRAP])]

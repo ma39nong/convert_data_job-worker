@@ -164,8 +164,8 @@ def published_fixture(root, c, ctx, prov):
     js('meta/info.json', dict(variant='normal', fps=30,
                              data_path='data/chunk-{episode_chunk:03d}/episode_{episode_index:06d}.parquet',
                              video_path='videos/{video_key}/episode_{episode_index:06d}.mp4',
-                             features={'observation.images.head': {'dtype': 'video'},
-                                       **{key: {'dtype': 'float32', 'names': [n for _, names in GROUPS.values() for n in names]}
+                             features={'observation.images.head': {'dtype': 'video','shape':[8,8,3]},
+                                       **{key: {'dtype': 'float32','shape':[58], 'names': [n for _, names in GROUPS.values() for n in names]}
                                           for key in ('action', 'observation.state')}}))
     js('meta/episodes.jsonl', dict(episode_index=0, length=60, source_episode_uid='fixture'))
     js('meta/tasks.jsonl', dict(task_index=0, task='Harvest'))

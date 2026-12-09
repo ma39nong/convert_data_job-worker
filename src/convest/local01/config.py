@@ -41,4 +41,5 @@ def label_configuration(config):
                 positive_definition=('existing valid human correction: observed ownership + approved reason + action mask + source horizon + clock/image validity; published 0.3s follow-start trim retained'
                     if c['mode']=='local_intervention' else 'unchanged published Full RECAP feedback and supervision; original masks/horizons retained'),
                 positive_follow_trim_s=0.3 if c['mode']=='local_intervention' else None,horizon=c['horizon'],unknown='null condition and known=false; never negative',
-                data_storage='references_only_no_cleaning_no_video_encoding_no_observation_copy')
+                data_storage=('lerobot_v2.1_numeric_rows_and_source_video_links; no cleaning/resampling/reencoding'
+                              if c['mode']=='local_intervention' else 'references_only_no_cleaning_no_video_encoding_no_observation_copy'))

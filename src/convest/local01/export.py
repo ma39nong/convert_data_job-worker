@@ -420,6 +420,9 @@ def build(source_root, catalog_path, output, *, horizon=50, generation=None):
 
 def check(view):
     view = Path(view)
+    if json.loads((view/'meta/info.json').read_text()).get('local_recap_format')=='local-recap-lerobot-v1':
+        from .lerobot_export import verify
+        return verify(view)
     manifest = json.loads((view / 'manifest.json').read_text())
     if json.loads((view / '_SUCCESS').read_text())['manifest_sha256'] != digest(view / 'manifest.json'):
         raise ValueError('View completion proof mismatch')
@@ -442,6 +445,8 @@ def read_chunk(view, index):
     """Read numeric targets and video references, without decoding/copying video."""
     view = Path(view)
     info = json.loads((view / 'meta/info.json').read_text())
+    if info.get('local_recap_format')=='local-recap-lerobot-v1':
+        raise ValueError('Standard Local RECAP uses LeRobotDataset / OpenPI DataLoader; read_chunk is legacy audit-only')
     pf = pq.ParquetFile(view / 'samples/local01_candidates.parquet')
     if index < 0 or index >= pf.metadata.num_rows:
         raise IndexError(index)
@@ -473,6 +478,8 @@ def read_chunk(view, index):
 def read_value_step(view, index):
     """Value input references/state/target only. Action is not a model input."""
     view = Path(view)
+    if json.loads((view/'meta/info.json').read_text()).get('local_recap_format')=='local-recap-lerobot-v1':
+        raise ValueError('Standard Local RECAP uses LeRobotDataset / OpenPI DataLoader; read_value_step is legacy audit-only')
     pf = pq.ParquetFile(view / 'value/episode_value_index.parquet')
     if not 0 <= index < pf.metadata.num_rows:
         raise IndexError(index)

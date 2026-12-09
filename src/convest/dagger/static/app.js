@@ -237,7 +237,7 @@ function renderRecapConfig(reset=false){
 }
 $('recap-window-choice').onchange=()=>{if($('recap-window-choice').value!=='custom')$('recap_generation.negative_window_s').value=$('recap-window-choice').value;dirty=true;renderRecapConfig();};
 for(const id of ['recap_generation.mode','recap_generation.negative_window_s','recap_root'])$(id).addEventListener('input',()=>renderRecapConfig());
-$('recap-generate').onclick=async()=>{try{const s=await api('recap-generate',read(cfg));cfg=s.settings;dirty=false;fields(cfg);render(s);renderRecapConfig(true);notice('已提交RECAP标签任务；不会重新转换MCAP或编码视频。');}catch(e){notice(e.message,true);}};
+$('recap-generate').onclick=async()=>{try{const s=await api('recap-generate',read(cfg));cfg=s.settings;dirty=false;fields(cfg);render(s);renderRecapConfig(true);notice('已提交RECAP数据任务；复用原轨迹和视频，不重新转换MCAP或编码视频。');}catch(e){notice(e.message,true);}};
 $('recap-stop').onclick=async()=>{try{render(await api('recap-stop',{}));notice('已请求完成当前标签任务后停止。');}catch(e){notice(e.message,true);}};
 function renderRecapJob(s){
  const j=s.recap_job,busy=j&&['starting','running','stopping'].includes(j.runtime.state);

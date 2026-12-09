@@ -45,6 +45,9 @@ def check_view(view):
     from .export import check,digest
     import pyarrow.parquet as pq
     root=Path(view);info=json.loads((root/'meta/info.json').read_text())
+    if info.get('local_recap_format')=='local-recap-lerobot-v1':
+        from .lerobot_export import verify
+        return verify(root)
     if info.get('schema')!='recap-full-view-v1':return check(root)
     if digest(root/'manifest.json')!=json.loads((root/'_SUCCESS').read_text())['manifest_sha256']:
         raise ValueError('RECAP view proof mismatch')
@@ -123,7 +126,12 @@ def generate(config, code_version):
         if any(r.get('follow_trim_s')!=0.3 for r in catalog['records']):
             raise ValueError('当前Local模式要求来源保持已有0.3秒人工跟随起始裁剪')
         del catalog
-        result=build(job['config']['source_root'],job['config']['native_catalog'],out,
-                     horizon=job['config']['horizon'],generation=job)
+        from .lerobot_export import materialize
+        import shutil
+        sidecar=out.with_name('.'+out.name+'-labels-'+uuid.uuid4().hex)
+        build(job['config']['source_root'],job['config']['native_catalog'],sidecar,
+              horizon=job['config']['horizon'],generation=job)
+        result=materialize(sidecar,out)
+        shutil.rmtree(sidecar)
     result.update(check=check_view(out),generation_id=job['generation_id'])
     return result

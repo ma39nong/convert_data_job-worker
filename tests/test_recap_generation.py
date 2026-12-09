@@ -64,8 +64,16 @@ def test_local_view_is_configured_versioned_read_only_and_reusable(tmp_path):
     meta=json.loads((out/'meta/generation.json').read_text())
     assert meta['config']==validate(cfg) and meta['code_version']==version
     assert meta['labels']['negative_window_s']==2 and meta['labels']['positive_follow_trim_s']==.3
-    assert 'fixture' in meta['source_identities'] and not list(out.rglob('*.mp4'))
-    chunk=read_chunk(out,0);assert chunk['action'].shape==(50,58)
+    assert 'fixture' in meta['source_identities'] and all(p.is_symlink() for p in out.rglob('*.mp4'))
+    info=json.loads((out/'meta/info.json').read_text());assert info['codebase_version']=='v2.1'
+    table=pq.read_table(out/'data/chunk-000/episode_000000.parquet')
+    assert table['action'].to_pylist()==c['action'].tolist()
+    assert table['source_timestamp_ns'].to_pylist()==c['source_timestamp_ns'].tolist()
+    assert sum(table['quality_known'].to_pylist())==27
+    assert table['recap.local01_known'][0].as_py()==[True,True,False,False]
+    assert table['quality_label'][15].as_py()!=table['quality_label'][15].as_py() # Unknown NaN, never zero.
+    with pytest.raises(ValueError,match='LeRobotDataset'):
+        read_chunk(out,0)
     assert generate(cfg,version)['status']=='REUSED'
     cfg['negative_window_s']=.5;other=generate(cfg,version)
     assert other['output']!=r['output'] and out.exists()

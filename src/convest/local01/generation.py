@@ -5,6 +5,9 @@ import json
 import time
 import uuid
 import gzip
+import re
+from datetime import datetime
+from zoneinfo import ZoneInfo
 from .config import validate, label_configuration
 
 
@@ -37,8 +40,19 @@ def plan(config, code_version):
             identity['paired_recap_identities'].append(dict(dataset=str(paired),manifest_sha256=digest(paired/'checksums.sha256')))
     key=hashlib.sha256(json.dumps(identity,sort_keys=True,separators=(',',':')).encode()).hexdigest()[:20]
     name=Path('local')/(str(float(c['negative_window_s']))+'s') if c['mode']=='local_intervention' else Path('views/full_episode')
+    parent=Path(c['output_root'])/name
+    # Human-readable paths; immutable identity remains in metadata for reuse.
+    for existing in sorted(parent.glob('*/meta/generation.json')):
+        if existing.parent.parent.name.startswith('.'):
+            continue
+        if json.loads(existing.read_text()).get('generation_id')==key:
+            return dict(config=c,code_version=code_version,identity=identity,generation_id=key,
+                        output=str(existing.parent.parent))
+    date=datetime.now(ZoneInfo('Asia/Shanghai')).strftime('%Y%m%d')
+    numbers=[int(m.group(1)) for p in parent.iterdir() if (m:=re.fullmatch(r'v(\d+)-'+date,p.name))] if parent.exists() else []
+    version=f"v{max(numbers,default=0)+1}-{date}"
     return dict(config=c,code_version=code_version,identity=identity,generation_id=key,
-                output=str(Path(c['output_root'])/name/key))
+                output=str(parent/version),dataset_version=version)
 
 
 def check_view(view):
@@ -117,6 +131,15 @@ def build_full(generation):
 
 
 def generate(config, code_version):
+    # Serialize version allocation and publication across existing Worker jobs.
+    import fcntl
+    root=Path(validate(config)['output_root']);root.mkdir(parents=True,exist_ok=True)
+    with (root/'.generation.lock').open('a') as lock:
+        fcntl.flock(lock,fcntl.LOCK_EX)
+        return _generate(config,code_version)
+
+
+def _generate(config, code_version):
     from .export import build
     job=plan(config,code_version);out=Path(job['output'])
     if out.exists():return dict(status='REUSED',output=str(out),check=check_view(out),generation_id=job['generation_id'])

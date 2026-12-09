@@ -26,8 +26,8 @@ normal/full来源： /mnt/data/train_platform/datasets/tomato_sharpa/normal/dagg
 动作时钟catalog： /mnt/data/train_platform/datasets/tomato_sharpa/normal/dagger/.local01-build-20261208/native-catalog.json.gz
 标签输出根目录： /mnt/data/train_platform/datasets/tomato_sharpa/normal/dagger/RECAP
 
-Local: RECAP/local/2.0s/<生成指纹>/
-Full:  RECAP/views/full_episode/<生成指纹>/
+Local: RECAP/local/2.0s/vN-YYYYMMDD/
+Full:  RECAP/views/full_episode/vN-YYYYMMDD/
 ```
 
 配置由 `convest.local01.config` 统一校验，保存为 DAgger settings 中的 `recap_generation`，同一对象写入 `runs/<任务ID>/spec.json`。HTTP `POST /api/dagger/recap-generate` 调用现有 Manager，启动 `convest.dagger.worker --spec ... --recap-view`；Worker 通过既有训练服务器 SSH 设置在 28 上运行隔离的代码 ZIP，不安装环境、不改服务器工程。现有运行目录保留 `runtime.json/progress.json/worker.log/recap-request.json/recap-result.json`，不会恢复已完成的历史转换队列。
@@ -94,7 +94,7 @@ quality = batch.recap_supervision
 已通过实际 UI 提交及既有 Worker 完成生成，正式输入路径：
 
 ```text
-/mnt/data/train_platform/datasets/tomato_sharpa/normal/dagger/RECAP/local/2.0s/af651f91e7d8ecbc84d6
+/mnt/data/train_platform/datasets/tomato_sharpa/normal/dagger/RECAP/local/2.0s/v1-20261209
 ```
 
 140 条完整轨迹、626,481 帧、393 次接管；336 个同部位正负成对候选事件。有效正候选 130,210 个去重时间步 / 260,420 个部位样本；有效负候选 19,962 个去重时间步 / 40,762 个部位样本。393 个事件均记录 `pre_takeover_s=2.0`，共 301,182 个已知候选部位样本。负窗口上限 60 帧，Action Chunk 仍为 50×58；不是把所有窗口都强制填满。
@@ -111,7 +111,7 @@ RECAP/
 ├── 20261125/ ... 20261204/       原有Full RECAP日期目录，不动
 ├── local/
 │   ├── 1.0s/v1-20261208/        原Local01 V1，完整保留
-│   └── 2.0s/af651f91e7d8ecbc84d6/ 当前正式2秒版
+│   └── 2.0s/v1-20261209/ 当前正式2秒版
 ├── views/full_episode/          今后生成的Full标签引用视图
 ├── catalog.json                当前视图位置、窗口、manifest SHA与正式输入
 └── .code/                      隔离生成代码缓存
@@ -142,3 +142,5 @@ RECAP/
 视频为标准目录下的源视频链接，依赖同一共享存储中的normal/full；不搬走源数据。数值Parquet为合并监督列必须重新写入，但向量与源时间戳逐帧一致；原来的不统一Full奖励辅助列不做猜测补值，仍可从来源及value审计索引追溯。
 
 加载验收使用CPU、标准LeRobot原生解码及OpenPI Batch；不加载模型权重、不运行优化器、不启动训练。加载检查显式跳过归一化统计，正式训练仍按原方案使用已有归一化资产。
+
+版本目录统一使用 `vN-YYYYMMDD`，日期按北京时间。同一模式/窗口当日新配置递增N；已有相同生成指纹则复用原目录，不因日期变化重复生成。分配版本与发布受同一文件锁保护，不覆盖旧版本。配置/来源/源码指纹继续保存在meta/generation.json和manifest中。2026-12-09两秒正式目录仅原地重命名为v1-20261209，数据文件和manifest不变，当前位置由catalog.json记录。

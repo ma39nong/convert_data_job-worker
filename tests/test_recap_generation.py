@@ -59,7 +59,7 @@ def test_explicit_window_extends_negative_only_and_preserves_boundaries():
 def test_local_view_is_configured_versioned_read_only_and_reusable(tmp_path):
     cfg,c,ctx,p,n=fixture(tmp_path);before=snapshot(tmp_path/'full')
     version=dict(git_commit='test',source_tree_sha256='abc')
-    r=generate(cfg,version);out=Path(r['output']);assert '/local/2.0s/' in str(out)
+    r=generate(cfg,version);out=Path(r['output']);assert '/local/2.0s/v1-' in str(out)
     assert check_view(out)['same_part_pair_events']==1 and before==snapshot(tmp_path/'full')
     meta=json.loads((out/'meta/generation.json').read_text())
     assert meta['config']==validate(cfg) and meta['code_version']==version
@@ -134,3 +134,16 @@ def test_completed_campaign_does_not_hide_current_label_job(monkeypatch):
     server=SimpleNamespace(dagger=SimpleNamespace(snapshot=lambda:base))
     result=Server.dagger_snapshot(server)
     assert result['runtime']==base['runtime'] and result['progress']==base['progress'] and result['items']==['history']
+
+
+def test_version_name_increments_and_reuses_fingerprint(tmp_path):
+    from convest.local01.generation import plan
+    cfg,*_=fixture(tmp_path)
+    first=plan(cfg,dict(source_tree_sha256='first'))
+    out=Path(first['output']);assert out.name.startswith('v1-')
+    (out/'meta').mkdir(parents=True)
+    (out/'meta/generation.json').write_text(json.dumps(first))
+    assert plan(cfg,dict(source_tree_sha256='first'))['output']==str(out)
+    second=plan(cfg,dict(source_tree_sha256='second'))
+    assert Path(second['output']).name=='v2-'+out.name.split('-')[1]
+    assert first['generation_id']!=second['generation_id']

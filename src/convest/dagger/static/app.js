@@ -233,7 +233,7 @@ function renderRecapConfig(reset=false){
  if(reset)$('recap-window-choice').value=seconds===1?'1':seconds===2?'2':'custom';
  $('recap-local-options').hidden=!local;$('recap-custom-window').hidden=$('recap-window-choice').value!=='custom';
  text($('recap-window-summary'),`30Hz下负反馈窗口上限 ${Math.ceil(seconds*30)} 帧；实际按有效区间和接管边界截断。`);
- text($('recap-output-summary'),`${$('recap_root').value}/${local?'local/'+(Number.isInteger(seconds)?seconds.toFixed(1):String(seconds))+'s':'views/full_episode'}/版本指纹（自动生成，不覆盖已有版本）`);
+ text($('recap-output-summary'),`${$('recap_root').value}/${local?'local/'+(Number.isInteger(seconds)?seconds.toFixed(1):String(seconds))+'s':'views/full_episode'}/vN-YYYYMMDD（北京时间；同日新版本递增，相同配置复用）`);
 }
 $('recap-window-choice').onchange=()=>{if($('recap-window-choice').value!=='custom')$('recap_generation.negative_window_s').value=$('recap-window-choice').value;dirty=true;renderRecapConfig();};
 for(const id of ['recap_generation.mode','recap_generation.negative_window_s','recap_root'])$(id).addEventListener('input',()=>renderRecapConfig());

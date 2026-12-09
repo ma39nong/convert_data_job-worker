@@ -6,10 +6,10 @@
 
 用已有 `scripts/start_dagger_gui.sh` 打开 `http://127.0.0.1:8770/dagger`。
 
-1. 在“输入与导出”中展开 **RECAP 数据生成配置**。
+1. 在“28 · 训练数据”的 RECAP 目标根目录下面展开 **RECAP 数据生成配置**。
 2. 选择评价模式。默认仍为 **Full Episode RECAP**；它从已发布的对应 Full RECAP 继承现有标签、mask、horizon、reward_type/terminal 等原有字段，不重新判定奖励或终止。选择 **Local Intervention RECAP** 则复用 Local01 的按部位弱反馈。
 3. Local 模式选择 **1.0 秒 / 2.0 秒 / 自定义**。Local 默认窗口为 2.0 秒；30Hz 显示上限 60 帧，实际可以因有效性、源时间缺口、接管、标签、阶段和控制权边界而缩短。自定义时间必须为有限正数。
-4. 检查“28 上已有 normal/full 来源根目录”和“标签视图输出根目录”。在高级“来源索引与执行环境”中可选择本批已校验的 native action clock catalog 和已有 numpy/pyarrow 的 Python 环境。
+4. 检查“28 上已有 normal/full 来源根目录”和“RECAP 目标根目录”（统一存放Full与Local）。在高级“来源索引与执行环境”中可选择本批已校验的 native action clock catalog 和已有 numpy/pyarrow 的 Python 环境。
 5. 点击 **从已有 normal/full 生成标签视图**。此按钮自动保存本次统一配置、生成任务 spec 并通过现有 Worker 执行；无需先运行“开始自动处理”，无需重新取回 MCAP。旧转换任务运行时禁止并发提交。
 6. 生成状态与最终路径显示在按钮下方。再次提交完全相同的标签配置、来源身份和生成代码时校验并复用已有输出；配置、来源身份或生成代码改变时创建新版本，不覆盖旧版。“完成当前标签任务后停止”只请求当前任务收尾，不丢弃正在写入的版本。
 
@@ -22,10 +22,10 @@
 ```text
 normal/full来源： /mnt/data/train_platform/datasets/tomato_sharpa/normal/dagger/full
 动作时钟catalog： /mnt/data/train_platform/datasets/tomato_sharpa/normal/dagger/.local01-build-20261208/native-catalog.json.gz
-标签输出根目录： /mnt/data/train_platform/datasets/tomato_sharpa/normal/dagger/recap_views
+标签输出根目录： /mnt/data/train_platform/datasets/tomato_sharpa/normal/dagger/RECAP
 
-Local: recap_views/local_2.0s/<生成指纹>/
-Full:  recap_views/full_episode/<生成指纹>/
+Local: RECAP/local/2.0s/<生成指纹>/
+Full:  RECAP/views/full_episode/<生成指纹>/
 ```
 
 配置由 `convest.local01.config` 统一校验，保存为 DAgger settings 中的 `recap_generation`，同一对象写入 `runs/<任务ID>/spec.json`。HTTP `POST /api/dagger/recap-generate` 调用现有 Manager，启动 `convest.dagger.worker --spec ... --recap-view`；Worker 通过既有训练服务器 SSH 设置在 28 上运行隔离的代码 ZIP，不安装环境、不改服务器工程。现有运行目录保留 `runtime.json/progress.json/worker.log/recap-request.json/recap-result.json`，不会恢复已完成的历史转换队列。
@@ -53,7 +53,7 @@ manifest.json
 _SUCCESS
 ```
 
-图像、状态和动作均引用原 normal/full，无 MP4、state/action 观测载荷副本。Local01 V1 仍在 `local01/v1-20261208`，不改写。完整 Value 索引沿用原冻结数据结构和证据字段，scalar_reward/Return 仍为 null，不在这里扩展终止审查、奖励规则或 bins。
+图像、状态和动作均引用原 normal/full，无 MP4、state/action 观测载荷副本。Local01 V1 仍在 `RECAP/local/1.0s/v1-20261208`，不改写。完整 Value 索引沿用原冻结数据结构和证据字段，scalar_reward/Return 仍为 null，不在这里扩展终止审查、奖励规则或 bins。
 
 训练端在 `/home/user/tomato-openpi` 的 `franka-sharpa-recap` 中读取本次生成结果路径：
 
@@ -80,9 +80,29 @@ item = read_chunk(view_path, sample_index)
 已通过实际 UI 提交及既有 Worker 完成生成，正式输入路径：
 
 ```text
-/mnt/data/train_platform/datasets/tomato_sharpa/normal/dagger/recap_views/local_2.0s/af651f91e7d8ecbc84d6
+/mnt/data/train_platform/datasets/tomato_sharpa/normal/dagger/RECAP/local/2.0s/af651f91e7d8ecbc84d6
 ```
 
 140 条完整轨迹、626,481 帧、393 次接管；336 个同部位正负成对候选事件。有效正候选 130,210 个去重时间步 / 260,420 个部位样本；有效负候选 19,962 个去重时间步 / 40,762 个部位样本。393 个事件均记录 `pre_takeover_s=2.0`，共 301,182 个已知候选部位样本。负窗口上限 60 帧，Action Chunk 仍为 50×58；不是把所有窗口都强制填满。
 
 数据生成代码版本 `4848826`，源码树 SHA 和配置以输出 `meta/generation.json` 为准。后续仅界面状态/文档改进不改变生成核心源码树，同配置再次提交会校验复用这一视图。旧 Local01 V1、原 Full RECAP 和 normal/full 均保留。
+
+
+## 统一目录与界面布局
+
+RECAP 配置位于右侧“28 · 训练数据”的 RECAP 目标根目录下，Local 标签输出直接使用同一个根目录，不再重复填写标签输出根。页面下方依次为“录制与处理记录”“已封包记录与训练指令”“处理日志”，均可折叠，日志增加白色卡片底。
+
+```text
+RECAP/
+├── 20261125/ ... 20261204/       原有Full RECAP日期目录，不动
+├── local/
+│   ├── 1.0s/v1-20261208/        原Local01 V1，完整保留
+│   └── 2.0s/af651f91e7d8ecbc84d6/ 当前正式2秒版
+├── views/full_episode/          今后生成的Full标签引用视图
+├── catalog.json                当前视图位置、窗口、manifest SHA与正式输入
+└── .code/                      隔离生成代码缓存
+```
+
+现有两份局部视图通过同文件系统 rename 整理，逐文件 inode/size/mtime/ctime 和 manifest SHA 保持一致，没有重新生成或复制数据。旧顶层 local01、recap_views 空目录已移除。normal/full、BC、原Full RECAP日期目录不动，视频/动作引用继续指向原normal/full。
+
+不可变导出 metadata 中的生成时 output/config 路径作为历史来源保留，不为搬家改写校验和；当前路径以 `RECAP/catalog.json` 为准。GUI已完成任务结果和正式输入记录更新为新路径。使用新路径调用同一 `read_chunk` 即可，已有视图的manifest验收及实际读取已通过。

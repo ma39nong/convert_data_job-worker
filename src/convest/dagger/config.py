@@ -61,7 +61,8 @@ def validate(value):
     if not isinstance(value,dict) or set(value)!=set(defaults()):raise ValueError('DAgger 设置格式无效')
     cfg=deepcopy(value)
     from convest.local01.config import validate as validate_recap
-    cfg['recap_generation']=validate_recap(cfg['recap_generation'])
+    if not isinstance(cfg['recap_generation'],dict):raise ValueError('RECAP详细配置字段无效')
+    cfg['recap_generation']=validate_recap(dict(cfg['recap_generation'],output_root=cfg['recap_root']))
     if cfg['admission_profile'] not in ('recorder_complete_v1','historical_rgb_joint_v1','rgb_joint_v1'):raise ValueError('未知DAgger准入配置')
     if cfg['directory_layout'] not in (DATED,LEGACY_DIRECTORIES):raise ValueError('目录布局无效')
     from .group_policies import validate as validate_groups
@@ -134,6 +135,7 @@ def for_gui(value):
             old_values+= (old_base,TRAIN+'/full-block-more/dagger/'+{'normal_root':'normal','bc_root':'BC','recap_root':'RECAP'}[name])
         if cfg[name] in old_values:cfg[name]=current[name]
     if cfg['prompt_mode'] in ('stage','recorded'):cfg['prompt_mode']='reason'
+    cfg['recap_generation']['output_root']=cfg['recap_root']
     return cfg
 
 

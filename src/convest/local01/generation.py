@@ -36,7 +36,7 @@ def plan(config, code_version):
             paired=Path(c['source_root']).parent/'RECAP'/Path(s['dataset']).relative_to(c['source_root'])
             identity['paired_recap_identities'].append(dict(dataset=str(paired),manifest_sha256=digest(paired/'checksums.sha256')))
     key=hashlib.sha256(json.dumps(identity,sort_keys=True,separators=(',',':')).encode()).hexdigest()[:20]
-    name='local_'+str(float(c['negative_window_s']))+'s' if c['mode']=='local_intervention' else 'full_episode'
+    name=Path('local')/(str(float(c['negative_window_s']))+'s') if c['mode']=='local_intervention' else Path('views/full_episode')
     return dict(config=c,code_version=code_version,identity=identity,generation_id=key,
                 output=str(Path(c['output_root'])/name/key))
 

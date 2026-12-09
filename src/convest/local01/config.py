@@ -8,7 +8,7 @@ def defaults():
     base='/mnt/data/train_platform/datasets/tomato_sharpa/normal/dagger'
     return dict(mode='full_episode',negative_window_s=2.0,horizon=50,
                 source_root=base+'/full',native_catalog=base+'/.local01-build-20261208/native-catalog.json.gz',
-                output_root=base+'/recap_views',python='/mnt/data/public_tools/miniconda3/envs/sht/bin/python')
+                output_root=base+'/RECAP',python='/mnt/data/public_tools/miniconda3/envs/sht/bin/python')
 
 
 def validate(value):

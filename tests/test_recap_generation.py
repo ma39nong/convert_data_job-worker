@@ -29,6 +29,8 @@ def test_config_rejects_bad_values_and_keeps_legacy_full_defaults():
     c=ddefaults();assert c['pre_takeover_s']==1 and c['follow_trim_s']==.3
     assert c['recap_generation']['mode']=='full_episode' and c['recap_generation']['negative_window_s']==2
     del c['recap_generation'];assert dvalidate(c)['recap_generation']==defaults()
+    c['recap_root']='/tmp/project/RECAP'
+    assert dvalidate(c)['recap_generation']['output_root']=='/tmp/project/RECAP'
     for n in [0,-1,float('nan'),float('inf'),True,'2']:
         with pytest.raises(ValueError):validate(dict(defaults(),negative_window_s=n))
     with pytest.raises(ValueError):validate(dict(defaults(),output_root=defaults()['source_root']+'/new'))
@@ -57,7 +59,7 @@ def test_explicit_window_extends_negative_only_and_preserves_boundaries():
 def test_local_view_is_configured_versioned_read_only_and_reusable(tmp_path):
     cfg,c,ctx,p,n=fixture(tmp_path);before=snapshot(tmp_path/'full')
     version=dict(git_commit='test',source_tree_sha256='abc')
-    r=generate(cfg,version);out=Path(r['output']);assert '/local_2.0s/' in str(out)
+    r=generate(cfg,version);out=Path(r['output']);assert '/local/2.0s/' in str(out)
     assert check_view(out)['same_part_pair_events']==1 and before==snapshot(tmp_path/'full')
     meta=json.loads((out/'meta/generation.json').read_text())
     assert meta['config']==validate(cfg) and meta['code_version']==version
